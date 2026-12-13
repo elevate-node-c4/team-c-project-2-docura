@@ -11,18 +11,16 @@ export const OTP_LIMITS = {
 
 const HOUR = 60 * 60;
 
-
 @Injectable()
 export class OtpRateLimiter {
   private readonly logger = new Logger(OtpRateLimiter.name);
 
   constructor(@Inject(REDIS) private readonly redis: RedisClient) {}
 
-
   async reserve(
     purpose: CodePurpose,
     email: string,
-    kind: 'first' | 'resend',
+    kind: 'first' | 'resend' | 'request',
   ): Promise<void> {
     const prefix = `docura:v1:ratelimit:otp:${purpose}:${email}`;
     const keys = {
@@ -36,13 +34,16 @@ export class OtpRateLimiter {
         this.redis.get(keys.hourly),
         this.redis.get(keys.resends),
       ]);
+      const effectiveKind: 'first' | 'resend' =
+        kind === 'request' ? (resends === null ? 'first' : 'resend') : kind;
+
       if (Number(hourly ?? 0) >= OTP_LIMITS.MAX_CODES_PER_HOUR) {
         throw AuthErrors.hourlyLimitReached(
           await this.secondsLeft(keys.hourly),
         );
       }
       if (
-        kind === 'resend' &&
+        effectiveKind === 'resend' &&
         Number(resends ?? 0) >= OTP_LIMITS.MAX_RESENDS_PER_CODE
       ) {
         throw AuthErrors.resendLimitReached(
@@ -62,7 +63,7 @@ export class OtpRateLimiter {
         .multi()
         .incr(keys.hourly)
         .expire(keys.hourly, HOUR, 'NX');
-      if (kind === 'first') {
+      if (effectiveKind === 'first') {
         counters.set(keys.resends, '0', {
           expiration: { type: 'EX', value: HOUR },
         });

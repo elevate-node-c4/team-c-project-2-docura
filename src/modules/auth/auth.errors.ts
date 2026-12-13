@@ -79,6 +79,22 @@ export const AuthErrors = {
       { field: 'code', details: NEW_CODE },
     ),
 
+  resetTokenInvalid: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RESET_TOKEN_INVALID',
+      'This password reset link is no longer valid. Please request a new code.',
+      { field: 'resetToken' },
+    ),
+
+  passwordSameAsCurrent: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'PASSWORD_SAME_AS_CURRENT',
+      'New password must be different from your current password.',
+      { field: 'newPassword' },
+    ),
+
   resendTooSoon: (seconds: number) =>
     new AppException(
       HttpStatus.TOO_MANY_REQUESTS,

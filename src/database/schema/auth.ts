@@ -98,6 +98,27 @@ export const refreshTokens = pgTable(
   ],
 );
 
+export const passwordResetAuthorizations = pgTable(
+  'password_reset_authorizations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamptz('expires_at').notNull(),
+    consumedAt: timestamptz('consumed_at'),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index('password_reset_authorizations_user_id_idx').on(t.userId),
+    check(
+      'password_reset_authorizations_expires_after_created',
+      sql`${t.expiresAt} > ${t.createdAt}`,
+    ),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type VerificationCode = typeof verificationCodes.$inferSelect;
@@ -106,3 +127,7 @@ export type UserSession = typeof userSessions.$inferSelect;
 export type NewUserSession = typeof userSessions.$inferInsert;
 export type RefreshToken = typeof refreshTokens.$inferSelect;
 export type NewRefreshToken = typeof refreshTokens.$inferInsert;
+export type PasswordResetAuthorization =
+  typeof passwordResetAuthorizations.$inferSelect;
+export type NewPasswordResetAuthorization =
+  typeof passwordResetAuthorizations.$inferInsert;

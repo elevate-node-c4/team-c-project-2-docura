@@ -8,6 +8,7 @@ export const AuthEventNames = {
   signedOut: 'auth.signed_out',
   signedOutAll: 'auth.signed_out_all',
   refreshTokenReused: 'auth.refresh_token_reused',
+  passwordChanged: 'user.password_changed',
 } as const;
 
 export type UserRegisteredEvent = DomainEvent<
@@ -36,4 +37,14 @@ export type EmailVerifiedEvent = DomainEvent<
 export type RefreshTokenReusedEvent = DomainEvent<
   typeof AuthEventNames.refreshTokenReused,
   { userId: string; sessionId: string }
+>;
+
+export type PasswordChangedEvent = DomainEvent<
+  typeof AuthEventNames.passwordChanged,
+  {
+    userId: string;
+    email: string;
+    name: string;
+    changedAt: string;
+  }
 >;

@@ -1,4 +1,3 @@
-
 import { Injectable } from '@nestjs/common';
 import { eq, isNull, sql } from 'drizzle-orm';
 import {
@@ -51,9 +50,7 @@ export class UsersRepository {
     return user;
   }
 
-  async findByEmailForSignIn(
-    email: string,
-  ): Promise<SignInUser | undefined> {
+  async findByEmailForSignIn(email: string): Promise<SignInUser | undefined> {
     const [user] = await this.db
       .select({
         id: users.id,
@@ -66,6 +63,26 @@ export class UsersRepository {
       .where(eq(users.email, email))
       .limit(1);
 
+    return user;
+  }
+
+  async findAuthByIdForUpdate(
+    tx: Transaction,
+    userId: string,
+  ): Promise<
+    | { id: string; name: string; email: string; passwordHash: string }
+    | undefined
+  > {
+    const [user] = await tx
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        passwordHash: users.passwordHash,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update');
     return user;
   }
 
@@ -127,5 +144,13 @@ export class UsersRepository {
       .returning();
 
     return user;
+  }
+
+  async updatePasswordHash(
+    tx: DbOrTx,
+    userId: string,
+    passwordHash: string,
+  ): Promise<void> {
+    await tx.update(users).set({ passwordHash }).where(eq(users.id, userId));
   }
 }

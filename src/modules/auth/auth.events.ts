@@ -5,6 +5,9 @@ export const AuthEventNames = {
   userRegistered: 'user.registered',
   verificationCodeIssued: 'auth.verification_code_issued',
   emailVerified: 'user.email_verified',
+  signedOut: 'auth.signed_out',
+  signedOutAll: 'auth.signed_out_all',
+  refreshTokenReused: 'auth.refresh_token_reused',
 } as const;
 
 export type UserRegisteredEvent = DomainEvent<
@@ -28,4 +31,9 @@ export type VerificationCodeIssuedEvent = DomainEvent<
 export type EmailVerifiedEvent = DomainEvent<
   typeof AuthEventNames.emailVerified,
   { userId: string; verifiedAt: string }
+>;
+
+export type RefreshTokenReusedEvent = DomainEvent<
+  typeof AuthEventNames.refreshTokenReused,
+  { userId: string; sessionId: string }
 >;

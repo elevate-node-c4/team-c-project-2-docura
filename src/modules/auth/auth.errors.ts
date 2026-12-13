@@ -1,8 +1,11 @@
+
 import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/errors/app.exception';
 
 const wait = (seconds: number): string =>
-  seconds > 60 ? `${Math.ceil(seconds / 60)} minute(s)` : `${seconds} seconds`;
+  seconds > 60
+    ? `${Math.ceil(seconds / 60)} minute(s)`
+    : `${seconds} seconds`;
 
 const NEW_CODE = { requestNewCode: true };
 
@@ -20,6 +23,28 @@ export const AuthErrors = {
       HttpStatus.CONFLICT,
       'EMAIL_ALREADY_VERIFIED',
       'This email is already verified. Please sign in.',
+    ),
+
+  invalidCredentials: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'INVALID_CREDENTIALS',
+      'Invalid email or password.',
+    ),
+
+  invalidRefreshToken: () =>
+    new AppException(
+      HttpStatus.UNAUTHORIZED,
+      'INVALID_REFRESH_TOKEN',
+      'The refresh token is invalid or expired.',
+    ),
+
+  loginLocked: (seconds: number) =>
+    new AppException(
+      HttpStatus.TOO_MANY_REQUESTS,
+      'LOGIN_ACCOUNT_LOCKED',
+      `Too many failed login attempts. Please try again in ${wait(seconds)}.`,
+      { details: { retryAfterSeconds: seconds } },
     ),
 
   codeIncorrect: (attemptsLeft: number) =>

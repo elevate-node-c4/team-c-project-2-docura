@@ -10,10 +10,12 @@ import { AuthEventNames } from './auth.events';
 import type {
   RegisterDto,
   ResendVerificationCodeDto,
+  SignInDto,
   VerifyEmailDto,
 } from './dto/registration.dto';
 import { GuestPromotionService } from './guest-promotion.service';
 import { OTP_LIMITS, OtpRateLimiter } from './otp-rate-limiter.service';
+import { LoginRateLimiter } from './login-rate-limiter.service';
 import { UsersRepository } from './repositories/users.repository';
 import { type AuthTokens, SessionsService } from './sessions.service';
 import {
@@ -26,6 +28,12 @@ import {
 const PURPOSE = 'email_verification';
 const BCRYPT_ROUNDS = 12;
 
+// Used for unknown emails to keep password-check timing comparable.
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
+  'docura-invalid-login-placeholder',
+  BCRYPT_ROUNDS,
+);
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -33,10 +41,57 @@ export class AuthService {
     private readonly users: UsersRepository,
     private readonly codes: VerificationCodesService,
     private readonly limiter: OtpRateLimiter,
+    private readonly loginLimiter: LoginRateLimiter,
     private readonly sessions: SessionsService,
     private readonly events: EventBus,
     private readonly guestPromotion: GuestPromotionService,
   ) {}
+
+  async signIn(dto: SignInDto) {
+    const email = dto.email.trim().toLowerCase();
+
+    await this.loginLimiter.assertNotLocked(email);
+
+    const user = await this.users.findByEmailForSignIn(email);
+
+    const passwordMatches = await bcrypt.compare(
+      dto.password,
+      user?.passwordHash ?? DUMMY_PASSWORD_HASH,
+    );
+
+    if (!user || !passwordMatches) {
+      await this.loginLimiter.recordFailure(email);
+      throw AuthErrors.invalidCredentials();
+    }
+
+    // A correct password resets the consecutive-failure counter.
+    await this.loginLimiter.reset(email);
+
+    if (!user.emailVerifiedAt) {
+      throw AuthErrors.emailNotVerified();
+    }
+
+    const tokens = await this.db.transaction((tx) =>
+      this.sessions.start(tx, {
+        id: user.id,
+        emailVerified: true,
+      }),
+    );
+
+    return {
+      code: 'SIGNED_IN',
+      message: 'You have signed in successfully',
+      data: {
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          emailVerified: true,
+        },
+        tokens,
+      },
+    };
+  }
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
     const existing = await this.users.findByEmail(dto.email);
@@ -71,7 +126,7 @@ export class AuthService {
         createEvent(AuthEventNames.userRegistered, { userId: user.id }),
       );
     }
-    this.publishCodeIssued(user, issued); // the email consumer sends the code
+    this.publishCodeIssued(user, issued);
     return tokens;
   }
 

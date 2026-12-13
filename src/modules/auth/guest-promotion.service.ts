@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   Logger,
@@ -53,6 +54,7 @@ export class GuestPromotionService {
   ): Promise<BookingResume | undefined> {
     const tokenHash = guestTokenHash(guestToken);
     if (!tokenHash) return;
+
     try {
       return await tx.transaction(async (savepoint) => {
         const [session] = await savepoint
@@ -65,7 +67,9 @@ export class GuestPromotionService {
             ),
           )
           .for('update');
+
         if (!session) return;
+
         if (session.claimedAt) {
           const [owned] = await savepoint
             .select({ id: guestPromotionOutbox.id })
@@ -76,6 +80,7 @@ export class GuestPromotionService {
                 eq(guestPromotionOutbox.userId, userId),
               ),
             );
+
           return owned ? bookingResume(session.bookingIntent) : undefined;
         }
 
@@ -88,15 +93,25 @@ export class GuestPromotionService {
           guestId: session.id,
           userId,
         });
+
         await savepoint.insert(guestPromotionOutbox).values({
           id: event.eventId,
           ...event.payload,
           correlationId: event.correlationId,
         });
+
         return bookingResume(session.bookingIntent);
       });
-    } catch {
-      this.logger.warn('Guest session claim could not be recorded');
+    } catch (error: unknown) {
+      const details =
+        error instanceof Error
+          ? error.stack ?? error.message
+          : String(error);
+
+      this.logger.error(
+        `Guest session claim could not be recorded: ${details}`,
+      );
+
       return undefined;
     }
   }
@@ -108,20 +123,32 @@ export class GuestPromotionService {
   onModuleInit(): void {
     this.timer = setInterval(() => {
       if (this.running) return;
+
       this.running = this.processNext()
         .then(() => undefined)
-        .catch(() =>
-          this.logger.warn('Guest promotion worker could not read its queue'),
-        )
+        .catch((error: unknown) => {
+          const details =
+            error instanceof Error
+              ? error.stack ?? error.message
+              : String(error);
+
+          this.logger.error(
+            `Guest promotion worker could not read its queue: ${details}`,
+          );
+        })
         .finally(() => {
           this.running = undefined;
         });
     }, POLL_INTERVAL_MS);
+
     this.timer.unref();
   }
 
   async onModuleDestroy(): Promise<void> {
-    clearInterval(this.timer);
+    if (this.timer) {
+      clearInterval(this.timer);
+    }
+
     await this.running;
   }
 
@@ -143,21 +170,30 @@ export class GuestPromotionService {
         )
         .limit(1)
         .for('update', { skipLocked: true });
+
       if (!job) return;
 
       const selection = eq(guestPromotionOutbox.id, job.id);
+
       try {
         await tx.transaction(async (savepoint) => {
-          await this.history.transfer(savepoint, job.guestId, job.userId);
+          await this.history.transfer(
+            savepoint,
+            job.guestId,
+            job.userId,
+          );
+
           await savepoint
             .update(guestPromotionOutbox)
             .set({ processedAt: sql`now()` })
             .where(selection);
         });
+
         return { job, transferred: true };
       } catch {
         const attempts = job.attempts + 1;
         const deadLettered = attempts >= MAX_ATTEMPTS;
+
         await tx
           .update(guestPromotionOutbox)
           .set({
@@ -166,12 +202,20 @@ export class GuestPromotionService {
             failedAt: deadLettered ? sql`now()` : null,
           })
           .where(selection);
-        return { job, transferred: false, attempts, deadLettered };
+
+        return {
+          job,
+          transferred: false,
+          attempts,
+          deadLettered,
+        };
       }
     });
+
     if (!outcome) return false;
 
     const { job } = outcome;
+
     if (outcome.transferred) {
       runWithCorrelationId(job.correlationId, () =>
         this.events.publish(
@@ -186,6 +230,7 @@ export class GuestPromotionService {
         `${GUEST_SESSION_CLAIMED} attempt ${outcome.attempts} failed (eventId=${job.id}, correlationId=${job.correlationId}, deadLettered=${outcome.deadLettered})`,
       );
     }
+
     return true;
   }
 }
@@ -194,9 +239,11 @@ function bookingResume(
   intent: BookingIntent | null,
 ): BookingResume | undefined {
   if (!intent) return;
+
   const status =
     Date.parse(intent.startsAt) <= Date.now()
       ? 'SLOT_UNAVAILABLE'
       : 'AVAILABILITY_CHECK_REQUIRED';
+
   return { intent, status };
 }

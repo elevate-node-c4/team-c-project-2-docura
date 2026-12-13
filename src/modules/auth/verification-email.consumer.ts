@@ -1,3 +1,4 @@
+
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { EventBus } from '../../common/events/event-bus';
 import { MailService, type MailMessage } from '../../mail/mail.module';
@@ -6,7 +7,6 @@ import {
   type VerificationCodeIssuedEvent,
 } from './auth.events';
 import { VerificationCodesService } from './verification-codes.service';
-
 
 @Injectable()
 export class VerificationEmailConsumer implements OnModuleInit {
@@ -26,7 +26,7 @@ export class VerificationEmailConsumer implements OnModuleInit {
   }
 
   async handle({ payload }: VerificationCodeIssuedEvent): Promise<void> {
-    if (payload.purpose !== 'email_verification') return; 
+    if (payload.purpose !== 'email_verification') return;
 
     if (!(await this.codes.isLive(payload.codeId))) return;
 
@@ -36,12 +36,13 @@ export class VerificationEmailConsumer implements OnModuleInit {
   }
 }
 
-function verificationEmail(
+export function verificationEmail(
   to: string,
   name: string,
   code: string,
 ): MailMessage {
   const safeName = escapeHtml(name);
+
   return {
     to,
     subject: 'Your DOCURA verification code',
@@ -52,8 +53,8 @@ function verificationEmail(
     html:
       `<p>Hi ${safeName},</p>` +
       `<p>Your DOCURA verification code is:</p>` +
-      `<p style="font-size:28px;font-weight:bold;letter-spacing:8px">${code}</p>` +
-      `<p>It expires in 3 minutes and can be used once.</p>` +
+      `<p style="font-size:28px;font-weight:bold;letter-spacing:8px">${escapeHtml(code)}</p>` +
+      `<p>It expires in <strong>3 minutes</strong> and can be used once.</p>` +
       `<p>If you didn't create a DOCURA account, you can ignore this email.</p>`,
   };
 }

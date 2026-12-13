@@ -1,3 +1,4 @@
+
 import { Injectable } from '@nestjs/common';
 import { eq, isNull, sql } from 'drizzle-orm';
 import {
@@ -23,6 +24,14 @@ export interface SavedUser {
   isNew: boolean;
 }
 
+export interface SignInUser {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  emailVerifiedAt: Date | null;
+}
+
 @Injectable()
 export class UsersRepository {
   constructor(@InjectDb() private readonly db: Database) {}
@@ -31,10 +40,32 @@ export class UsersRepository {
     email: string,
   ): Promise<{ id: string; emailVerifiedAt: Date | null } | undefined> {
     const [user] = await this.db
-      .select({ id: users.id, emailVerifiedAt: users.emailVerifiedAt })
+      .select({
+        id: users.id,
+        emailVerifiedAt: users.emailVerifiedAt,
+      })
       .from(users)
       .where(eq(users.email, email))
       .limit(1);
+
+    return user;
+  }
+
+  async findByEmailForSignIn(
+    email: string,
+  ): Promise<SignInUser | undefined> {
+    const [user] = await this.db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        passwordHash: users.passwordHash,
+        emailVerifiedAt: users.emailVerifiedAt,
+      })
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+
     return user;
   }
 
@@ -43,6 +74,7 @@ export class UsersRepository {
     details: UnverifiedUserDetails,
   ): Promise<SavedUser | undefined> {
     const { name, phone, gender, passwordHash } = details;
+
     const [user] = await tx
       .insert(users)
       .values(details)
@@ -57,6 +89,7 @@ export class UsersRepository {
         email: users.email,
         isNew: sql<boolean>`(xmax = 0)`,
       });
+
     return user;
   }
 
@@ -64,7 +97,12 @@ export class UsersRepository {
     tx: Transaction,
     email: string,
   ): Promise<
-    | { id: string; name: string; email: string; emailVerifiedAt: Date | null }
+    | {
+        id: string;
+        name: string;
+        email: string;
+        emailVerifiedAt: Date | null;
+      }
     | undefined
   > {
     const [user] = await tx
@@ -77,6 +115,7 @@ export class UsersRepository {
       .from(users)
       .where(eq(users.email, email))
       .for('update');
+
     return user;
   }
 
@@ -86,6 +125,7 @@ export class UsersRepository {
       .set({ emailVerifiedAt: sql`now()` })
       .where(eq(users.id, userId))
       .returning();
+
     return user;
   }
 }

@@ -1,12 +1,15 @@
-
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { EventBus } from '../../common/events/event-bus';
+import { renderMailTemplate } from '../../mail/mail-templates';
 import { MailService, type MailMessage } from '../../mail/mail.module';
 import {
   AuthEventNames,
   type VerificationCodeIssuedEvent,
 } from './auth.events';
-import { VerificationCodesService } from './verification-codes.service';
+import {
+  CODE_TTL_SECONDS,
+  VerificationCodesService,
+} from './verification-codes.service';
 
 @Injectable()
 export class VerificationEmailConsumer implements OnModuleInit {
@@ -31,39 +34,25 @@ export class VerificationEmailConsumer implements OnModuleInit {
     if (!(await this.codes.isLive(payload.codeId))) return;
 
     await this.mail.send(
-      verificationEmail(payload.email, payload.name, payload.code),
+      await verificationEmail(payload.email, payload.name, payload.code),
     );
   }
 }
 
-export function verificationEmail(
+export async function verificationEmail(
   to: string,
   name: string,
   code: string,
-): MailMessage {
-  const safeName = escapeHtml(name);
-
-  return {
-    to,
-    subject: 'Your DOCURA verification code',
-    text:
-      `Hi ${name},\n\nYour DOCURA verification code is ${code}.\n` +
-      `It expires in 3 minutes and can be used once.\n\n` +
-      `If you didn't create a DOCURA account, you can ignore this email.`,
-    html:
-      `<p>Hi ${safeName},</p>` +
-      `<p>Your DOCURA verification code is:</p>` +
-      `<p style="font-size:28px;font-weight:bold;letter-spacing:8px">${escapeHtml(code)}</p>` +
-      `<p>It expires in <strong>3 minutes</strong> and can be used once.</p>` +
-      `<p>If you didn't create a DOCURA account, you can ignore this email.</p>`,
+): Promise<MailMessage> {
+  const values = {
+    name,
+    code,
+    expiresInMinutes: CODE_TTL_SECONDS / 60,
+    year: new Date().getFullYear(),
   };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+  const [html, text] = await Promise.all([
+    renderMailTemplate('verification-code.html', values),
+    renderMailTemplate('verification-code.txt', values),
+  ]);
+  return { to, subject: 'Your DOCURA verification code', html, text };
 }

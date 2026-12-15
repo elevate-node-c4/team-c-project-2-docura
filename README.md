@@ -1,5 +1,192 @@
 # DOCURA
 
+Doctor appointment booking API (NestJS 11, PostgreSQL with Drizzle ORM, Redis). Sprint 1 covers
+authentication and account access: guest browsing (AUTH-1), registration and email
+verification (AUTH-2), sign in and sign out (AUTH-3), password recovery (AUTH-4) and the
+guest-to-patient transition (AUTH-5).
+
+## Running locally
+
+You need Node.js 22 or newer, PostgreSQL and Redis. On Windows, Redis can run in WSL Ubuntu
+(`sudo apt install redis-server`). Keep an Ubuntu window open while you work, because WSL stops
+Redis when Ubuntu goes idle.
+
+1. Install the dependencies:
+
+   ```bash
+   npm install
+   ```
+
+2. Create `config/.env.dev` (it is git-ignored). The app checks it at startup and refuses to
+   start if a variable is missing or malformed; the error names the variable, never its value.
+
+   | Variable | Example | Notes |
+   | --- | --- | --- |
+   | `PORT` | `5000` | Optional, defaults to 5000 |
+   | `DATABASE_URL` | `postgresql://postgres:secret@localhost:5432/docura` | |
+   | `REDIS_URL` | `redis://localhost:6379` | |
+   | `JWT_ACCESS_SECRET` | 32+ random characters | Signs access tokens |
+   | `JWT_ACCESS_TTL_SECONDS` | `900` | Access token lifetime (15 minutes) |
+   | `JWT_REFRESH_TTL_DAYS` | `30` | Refresh token lifetime |
+   | `CODE_HASH_SECRET` | 32+ random characters | HMAC key for the 4-digit codes |
+   | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.gmail.com` / `465` / `true` | |
+   | `SMTP_USER` / `SMTP_PASS` | your address / an app password | Optional for a local mail catcher |
+   | `MAIL_FROM` | `DOCURA <you@example.com>` | |
+
+   Generate a secret with:
+
+   ```bash
+   node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+   ```
+
+   Secrets shorter than 32 characters only log a warning in development, but stop the app when
+   `NODE_ENV=production`.
+
+3. Create the database (`CREATE DATABASE docura;`) and apply the migrations:
+
+   ```bash
+   npm run db:migrate
+   ```
+
+4. Start the API and check that it can reach PostgreSQL and Redis:
+
+   ```bash
+   npm run start:dev
+   ```
+
+   `GET http://localhost:5000/api/health` should return
+   `{"status":"ok","database":"up","redis":"up"}`.
+
+### Tests
+
+```bash
+npm test            # unit tests
+npm run test:int    # integration tests
+npm run test:e2e    # end-to-end tests
+```
+
+The end-to-end tests create a separate `docura_test` database on the server in `DATABASE_URL`,
+apply the migrations, and drop it again. They never touch `docura`. Redis and email are faked, so
+you don't need either running. The test files share that database, so they run one at a time
+(`--runInBand`).
+
+| Type | Where | What runs for real | What is faked |
+|---|---|---|---|
+| Unit | `src/**/*.spec.ts` | One class or function | Everything it depends on |
+| Integration | `test/integration/*.int-spec.ts` | Services and repositories with PostgreSQL (`docura_test_integration`) | Nothing: there is no HTTP, Redis or email in these tests |
+| End-to-end | `test/*.e2e-spec.ts` | The whole app over HTTP, with PostgreSQL (`docura_test`) | Redis and email |
+
+The integration tests check what only a real database shows: row locks under
+simultaneous requests, the "one live code" rule, expiry times set by PostgreSQL, and
+cascading deletes. Their database has a different name, so they can run at the same time
+as the end-to-end tests.
+
+## API (Sprint 1)
+
+Every route needs a **verified patient** unless it says otherwise (deny by default). The access
+levels are, from lowest to highest:
+
+- `@Public()`: anyone.
+- `@GuestAllowed()`: guests (`X-Guest-Token`) and signed-in users.
+- `@SignedIn()`: any signed-in user, verified or not.
+- No decorator: a signed-in user whose email is verified.
+
+Signed-in requests send `Authorization: Bearer <accessToken>`. The guard also checks that the
+token's session is still active in PostgreSQL, so signing out and password resets take effect
+immediately.
+
+| Method | Path | Access | What it does |
+| --- | --- | --- | --- |
+| `POST` | `/api/auth/register` | Public | Creates an unverified account, emails a 4-digit code and returns tokens. Registering again with an unverified email updates it and sends a fresh code |
+| `POST` | `/api/auth/verify-email` | Public | Verifies the email with the code and returns the user, tokens and an optional `bookingResume`. Send `X-Guest-Token` to carry guest history over |
+| `POST` | `/api/auth/resend-verification-code` | Public | Sends a new code; the old one stops working |
+| `POST` | `/api/auth/sign-in` | Public | Email and password. 10 consecutive failures lock the account for 15 minutes |
+| `POST` | `/api/auth/refresh` | Public | Swaps a refresh token for new tokens. Replaying a used refresh token ends the whole session |
+| `POST` | `/api/auth/sign-out` | Signed in | Ends this device's session only |
+| `POST` | `/api/auth/sign-out-all` | Signed in | Ends every session of the user |
+| `POST` | `/api/auth/forgot-password` | Public | Emails a reset code. Unknown emails get the same answer and nothing is sent |
+| `POST` | `/api/auth/resend-reset-code` | Public | "Resend Code" on the reset screen: a new code, at most 3 per code |
+| `POST` | `/api/auth/verify-reset-otp` | Public | Checks the reset code and returns a `resetToken` valid for 10 minutes. Every failure is `RESET_CODE_INVALID` |
+| `POST` | `/api/auth/reset-password` | Public | Sets the new password with the `resetToken`, ends every session and emails a security alert |
+| `POST` | `/api/auth/guest` | Public | Starts a guest session and returns a guest token |
+| `PUT` | `/api/auth/guest/booking-intent` | Guest allowed | Saves the doctor, clinic and time a guest picked |
+| `GET` | `/api/auth/guest/history` | Guest allowed | Recent searches and AI conversations |
+| `GET` | `/api/auth/guest/history/conversations/:id` | Guest allowed | One AI conversation |
+| `POST` | `/api/auth/guest/claim` | Verified patient | Moves a guest's history into the account and returns the saved booking choice |
+| `GET` | `/api/health` | Public | PostgreSQL and Redis status (`503` if either is down) |
+
+Codes are 4 digits and valid for 3 minutes. Each code can be used once and only for its purpose:
+a reset code cannot verify an email. A code dies after 5 wrong attempts. A new code can be
+requested after 60 seconds, at most 3 times per code and 5 times per hour per email.
+
+`forgot-password`, `resend-reset-code` and `verify-reset-otp` never answer in under 300 ms, and a wrong, expired, used or blocked
+reset code gets one answer, `RESET_CODE_INVALID`, so neither the answer nor its timing shows
+whether an email is registered. The 5-attempt limit still applies; it is just not announced.
+
+### Errors
+
+Every error has the same shape:
+
+```json
+{
+  "statusCode": 400,
+  "code": "VALIDATION_FAILED",
+  "message": "Validation failed",
+  "errors": [{ "field": "email", "message": "Invalid email address", "code": "invalid_format" }],
+  "details": {}
+}
+```
+
+`errors` (field problems) and `details` (for example `retryAfterSeconds` on a `429`) appear only
+when relevant. The app should branch on `code`, not on `message`. Unexpected failures return
+`500 INTERNAL_ERROR` without internal details; the server log has them, without SQL parameters
+or secrets.
+
+Every response carries an `X-Correlation-Id` header. Send your own (8 to 64 letters, digits or
+dashes) to trace a request. Events and error logs carry the same id.
+
+## Events
+
+Services publish domain events after their database transaction commits. Consumers do the slow
+work (email) separately, so a mail outage never fails or rolls back a registration.
+
+| Event | Published when | Payload | Consumers |
+| --- | --- | --- | --- |
+| `user.registered` | A new account is created | `userId` | None yet |
+| `auth.verification_code_issued` | Registration, resend and forgot-password | `userId`, `codeId`, `purpose`, `email`, `name`, `code`, `expiresAt` | `VerificationEmailConsumer` sends the verification or reset email, unless the code was replaced in the meantime |
+| `user.email_verified` | An email is verified | `userId`, `verifiedAt` | None yet |
+| `auth.signed_out` | One session ends | `sessionId` | None yet |
+| `auth.signed_out_all` | Every session of a user ends | `userId`, `sessionsEnded` | None yet |
+| `auth.refresh_token_reused` | A rotated refresh token is replayed and its session is revoked | `userId`, `sessionId` | None yet (security alert) |
+| `user.password_changed` | A password reset completes and all sessions end | `userId`, `email`, `name`, `changedAt` | `VerificationEmailConsumer.passwordChanged` sends the security alert email |
+
+Delivery uses the in-process `EventBus` (`src/common/events/event-bus.ts`):
+
+- Each consumer is retried 4 times with exponential backoff (2, 4 and 8 seconds). After that the
+  event is pushed to the Redis list `docura:v1:events:dead-letter` instead of being dropped.
+- Consumers are idempotent: a consumer handles an `eventId` at most once.
+- Logs show the event name, `eventId` and `correlationId` only. Payloads hold emails and codes, so
+  they are never logged.
+
+The guest events are described under [Guest events](#guest-events).
+
+## Redis keys
+
+| Key | TTL | Purpose |
+| --- | --- | --- |
+| `docura:v1:ratelimit:otp:{purpose}:{email}:cooldown` | 60 s | Wait before another code |
+| `docura:v1:ratelimit:otp:{purpose}:{email}:hourly` | 1 h | Codes sent this hour (max 5) |
+| `docura:v1:ratelimit:otp:{purpose}:{email}:resends` | 1 h | Resends of the current code (max 3) |
+| `docura:v1:auth:login:{email}:attempts` | 15 min | Consecutive failed sign-ins |
+| `docura:v1:auth:login:{email}:lock` | 15 min | Lock after 10 failures |
+| `docura:v1:quota:guest-ai:{deviceId}:{day}` | Until midnight UTC | Guest AI messages today (max 10) |
+| `docura:v1:events:handled:{consumer}:{eventId}` | 7 days | Consumer idempotency |
+| `docura:v1:events:dead-letter` | None (list) | Failed event deliveries, kept for a manual replay |
+
+`{purpose}` is `email_verification` or `password_reset`. If Redis is down, rate limits and the
+login lockout fail closed: the API answers `503` instead of skipping the limit. Event
+idempotency fails open: the consumer runs anyway.
+
 ## Guest access and account transition
 
 - `POST /api/auth/guest` returns a guest token. Store it on the device and send it in `X-Guest-Token`. Send the previous token when starting a new guest session after signing out to preserve the installation's daily AI allowance. Save the replacement token before browsing again.
@@ -15,4 +202,4 @@
 | `auth.guest_session_claimed` | Authentication claims a guest session and writes the outbox row in the same transaction | Guest ID, patient ID, event ID and correlation ID | PostgreSQL outbox worker transfers searches and conversations |
 | `auth.guest_history_transferred` | The history transfer and the processed marker commit | Guest ID and patient ID | In-process event bus for subscribers |
 
-Workers use row locks so only one instance processes a job at a time. The transfer and processed marker commit together. Failures back off and remain visible in the outbox with `failed_at` after five attempts. The next database migration adds the guest tables and outbox.
+Workers use row locks so only one instance processes a job at a time. The transfer and processed marker commit together. Failures back off and remain visible in the outbox with `failed_at` after five attempts. Migration `0002_sprint1_guest_access` adds the guest tables and outbox.

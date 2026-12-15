@@ -1,13 +1,7 @@
-
-import {
-  type MiddlewareConsumer,
-  Module,
-  type NestModule,
-} from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
-import { CorrelationIdMiddleware } from '../../common/events/correlation-id';
 import { MailModule } from '../../mail/mail.module';
 import { AuthController } from './auth.controller';
 import {
@@ -74,10 +68,4 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
     SessionsService,
   ],
 })
-export class AuthModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(CorrelationIdMiddleware)
-      .forRoutes(AuthController, GuestController);
-  }
-}
+export class AuthModule {}

@@ -15,10 +15,7 @@ import { AppModule } from '../src/app.module';
 import { AuthModule } from '../src/modules/auth/auth.module';
 import { type Database, DRIZZLE } from '../src/database/database.module';
 import { MailService, type MailMessage } from '../src/mail/mail.module';
-import {
-  AccessTokenGuard,
-  GuestAllowed,
-} from '../src/modules/auth/auth.guards';
+import { AccessTokenGuard, SignedIn } from '../src/modules/auth/auth.guards';
 import { SessionsService } from '../src/modules/auth/sessions.service';
 import { REDIS } from '../src/redis/redis.module';
 import { FakeRedis } from './support/fake-redis';
@@ -26,8 +23,9 @@ import { dropTestDatabase, resetTestDatabase } from './support/test-database';
 
 class FakeMail {
   sent: MailMessage[] = [];
-  async send(message: MailMessage): Promise<void> {
+  send(message: MailMessage): Promise<void> {
     this.sent.push(message);
+    return Promise.resolve();
   }
 }
 
@@ -47,11 +45,10 @@ class ProtectedTestController {
     private readonly jwt: JwtService,
     private readonly sessions: SessionsService,
   ) {}
-  // Open to any signed-in user, verified or not: these tests are about sessions, and
-  // they use the unverified token that registration returns. Without this, the
-  // global RouteAccessGuard would answer 403 EMAIL_NOT_VERIFIED first.
+  // Any signed-in user, verified or not: these tests are about sessions, and they
+  // use the unverified token that registration returns.
   @Get()
-  @GuestAllowed()
+  @SignedIn()
   @UseGuards(AccessTokenGuard)
   ok(@Req() req: { user?: { userId: string; sessionId: string } }) {
     // touch injected deps to ensure DI is satisfied in test module context
@@ -142,7 +139,10 @@ describe('AUTH-4 session revocation / access-token guard', () => {
 
   it('after password reset, previously issued access token is rejected', async () => {
     const email = 'reset-revoke@example.com';
-    const reg = await http().post('/api/auth/register').send(person(email)).expect(201);
+    const reg = await http()
+      .post('/api/auth/register')
+      .send(person(email))
+      .expect(201);
     const oldToken = (reg.body as { accessToken: string }).accessToken;
 
     await http()
@@ -199,7 +199,10 @@ describe('AUTH-4 session revocation / access-token guard', () => {
       .get('/api/test-protected')
       .set('Authorization', `Bearer ${token}`)
       .expect(401);
-    expect(res.body).toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
+    expect(res.body).toMatchObject({
+      statusCode: 401,
+      code: 'UNAUTHENTICATED',
+    });
   });
 
   it('token cannot access endpoint if its session belongs to a different user', async () => {
@@ -236,7 +239,10 @@ describe('AUTH-4 session revocation / access-token guard', () => {
       .get('/api/test-protected')
       .set('Authorization', `Bearer ${forged}`)
       .expect(401);
-    expect(res.body).toMatchObject({ statusCode: 401, code: 'UNAUTHENTICATED' });
+    expect(res.body).toMatchObject({
+      statusCode: 401,
+      code: 'UNAUTHENTICATED',
+    });
 
     // Sanity: original tokens still work (active sessions).
     await http()
@@ -263,4 +269,3 @@ describe('AUTH-4 session revocation / access-token guard', () => {
     expect(res.body).toMatchObject({ code: 'UNAUTHENTICATED' });
   });
 });
-

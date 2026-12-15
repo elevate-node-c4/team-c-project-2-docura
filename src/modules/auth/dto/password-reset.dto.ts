@@ -2,8 +2,8 @@ import { z } from 'zod';
 import {
   emailField,
   newPasswordField,
-  passwordsMatch,
   requiredString,
+  ValidationMessages,
   verificationCodeField,
 } from '../../../common/validation/fields';
 
@@ -20,15 +20,16 @@ export type VerifyResetOtpDto = z.output<typeof verifyResetOtpSchema>;
 
 export const resetPasswordSchema = z
   .strictObject({
-    resetToken: requiredString().min(1, {
-      error: 'This field is required',
-    }),
+    // 43 characters in practice (32 random bytes, base64url); the cap stops huge input.
+    resetToken: requiredString()
+      .min(1, { error: ValidationMessages.REQUIRED })
+      .max(512, { error: ValidationMessages.INVALID }),
     newPassword: newPasswordField,
     confirmPassword: requiredString(),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     path: ['confirmPassword'],
-    error: 'Passwords do not match',
+    error: ValidationMessages.PASSWORDS_DO_NOT_MATCH,
     when: ({ value }) => {
       const data = value as Partial<Record<string, unknown>> | undefined;
       return (

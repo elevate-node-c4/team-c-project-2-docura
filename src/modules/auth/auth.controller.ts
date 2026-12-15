@@ -9,7 +9,7 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/pipes/zod.pipe';
-import { Public, type AuthUser } from './auth.guards';
+import { Public, SignedIn, type AuthUser } from './auth.guards';
 import { GUEST_TOKEN_HEADER } from './guest-sessions.service';
 import { AuthService } from './auth.service';
 import { SessionsService } from './sessions.service';
@@ -63,6 +63,7 @@ export class AuthController {
     return this.sessions.refresh(dto.refreshToken);
   }
 
+  @SignedIn()
   @Post('sign-out')
   @HttpCode(HttpStatus.OK)
   async signOut(@Req() request: AuthenticatedRequest) {
@@ -74,6 +75,7 @@ export class AuthController {
     };
   }
 
+  @SignedIn()
   @Post('sign-out-all')
   @HttpCode(HttpStatus.OK)
   async signOutAll(@Req() request: AuthenticatedRequest) {
@@ -119,6 +121,15 @@ export class AuthController {
     @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
   ) {
     return this.auth.forgotPassword(dto);
+  }
+
+  @Public()
+  @Post('resend-reset-code')
+  @HttpCode(HttpStatus.OK)
+  resendResetCode(
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
+  ) {
+    return this.auth.resendResetCode(dto);
   }
 
   @Public()

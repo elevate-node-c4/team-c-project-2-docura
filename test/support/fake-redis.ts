@@ -1,4 +1,3 @@
-
 /**
  * In-memory stand-in for the node-redis client.
  * Supports the Redis commands used by DOCURA tests.
@@ -29,10 +28,11 @@ export class FakeRedis {
   readonly store = new Map<string, Entry>();
   readonly lists = new Map<string, string[]>();
 
-  private check(): void {
-    if (this.failing) {
-      throw new Error('The client is offline');
-    }
+  /** Like a real client, commands reject (not throw) while Redis is down. */
+  private ready(): Promise<void> {
+    return this.failing
+      ? Promise.reject(new Error('The client is offline'))
+      : Promise.resolve();
   }
 
   private live(key: string): Entry | undefined {
@@ -47,7 +47,7 @@ export class FakeRedis {
   }
 
   async get(key: string): Promise<string | null> {
-    this.check();
+    await this.ready();
     return this.live(key)?.value ?? null;
   }
 
@@ -56,7 +56,7 @@ export class FakeRedis {
     value: string,
     options?: SetOptions,
   ): Promise<string | null> {
-    this.check();
+    await this.ready();
 
     if (options?.condition === 'NX' && this.live(key)) {
       return null;
@@ -73,7 +73,7 @@ export class FakeRedis {
   }
 
   async incr(key: string): Promise<number> {
-    this.check();
+    await this.ready();
 
     const entry = this.live(key);
     const next = Number(entry?.value ?? 0) + 1;
@@ -86,12 +86,8 @@ export class FakeRedis {
     return next;
   }
 
-  async expire(
-    key: string,
-    seconds: number,
-    mode?: string,
-  ): Promise<number> {
-    this.check();
+  async expire(key: string, seconds: number, mode?: string): Promise<number> {
+    await this.ready();
 
     const entry = this.live(key);
 
@@ -104,7 +100,7 @@ export class FakeRedis {
   }
 
   async ttl(key: string): Promise<number> {
-    this.check();
+    await this.ready();
 
     const entry = this.live(key);
 
@@ -115,7 +111,7 @@ export class FakeRedis {
   }
 
   async del(key: string | string[]): Promise<number> {
-    this.check();
+    await this.ready();
 
     const keys = Array.isArray(key) ? key : [key];
     let deleted = 0;
@@ -130,7 +126,7 @@ export class FakeRedis {
   }
 
   async rPush(key: string, value: string): Promise<number> {
-    this.check();
+    await this.ready();
 
     const list = this.lists.get(key) ?? [];
     list.push(value);
@@ -139,11 +135,8 @@ export class FakeRedis {
     return list.length;
   }
 
-  async eval(
-    _script: string,
-    options: EvalOptions,
-  ): Promise<number[]> {
-    this.check();
+  async eval(_script: string, options: EvalOptions): Promise<number[]> {
+    await this.ready();
 
     const [attemptsKey, lockKey] = options.keys;
     const [windowSeconds, maxAttempts, lockSeconds] =
@@ -165,8 +158,7 @@ export class FakeRedis {
 
     this.store.set(attemptsKey, {
       value: String(attempts),
-      expiresAt:
-        current?.expiresAt ?? Date.now() + windowSeconds * 1000,
+      expiresAt: current?.expiresAt ?? Date.now() + windowSeconds * 1000,
     });
 
     if (attempts >= maxAttempts) {
@@ -203,7 +195,7 @@ export class FakeRedis {
       },
 
       exec: async () => {
-        this.check();
+        await this.ready();
 
         const results: unknown[] = [];
 
@@ -218,18 +210,19 @@ export class FakeRedis {
     return chain;
   }
 
-  async close(): Promise<void> {
+  async ping(): Promise<string> {
+    await this.ready();
+    return 'PONG';
+  }
+
+  close(): Promise<void> {
     this.isOpen = false;
+    return Promise.resolve();
   }
 
   /** Make the 60-second resend cooldown pass at once. */
-  passCooldown(
-    email: string,
-    purpose = 'email_verification',
-  ): void {
-    this.store.delete(
-      `docura:v1:ratelimit:otp:${purpose}:${email}:cooldown`,
-    );
+  passCooldown(email: string, purpose = 'email_verification'): void {
+    this.store.delete(`docura:v1:ratelimit:otp:${purpose}:${email}:cooldown`);
   }
 
   /** Seconds left before a key expires. */

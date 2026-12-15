@@ -2,7 +2,8 @@
  * Settings for end-to-end tests. Import this BEFORE AppModule so the app reads these
  * values instead of the real ones in config/.env.dev.
  *
- * - The database is a separate one, `docura_test`, on the same server as DATABASE_URL in
+ * - The database is a separate one, `docura_test` (`docura_test_integration` for
+ *   integration tests), on the same server as DATABASE_URL in
  *   config/.env.dev, so tests never touch your `docura` data.
  * - Secrets are throwaway test values; SMTP points nowhere (tests replace the mailer).
  */
@@ -10,7 +11,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseEnv } from 'node:util';
 
-export const TEST_DATABASE_NAME = 'docura_test';
+// Each suite type gets its own database so e2e and integration runs can't clash.
+export const TEST_DATABASE_NAME =
+  process.env.DOCURA_TEST_DATABASE_NAME ?? 'docura_test';
 
 const ENV_FILE = join(__dirname, '..', '..', 'config', '.env.dev');
 

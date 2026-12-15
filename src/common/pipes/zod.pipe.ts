@@ -12,7 +12,8 @@ export interface ValidationError {
  *
  *   register(@Body(new ZodValidationPipe(registerSchema)) dto: RegisterDto)
  *
- * Failure → 400 { statusCode, message: 'Validation failed', errors: [{ field, message, code }] }.
+ * Failure → 400 { statusCode, code: 'VALIDATION_FAILED', message: 'Validation failed',
+ *   errors: [{ field, message, code }] }.
  */
 export class ZodValidationPipe<TSchema extends z.ZodType>
   implements PipeTransform<unknown, z.output<TSchema>>
@@ -24,6 +25,7 @@ export class ZodValidationPipe<TSchema extends z.ZodType>
     if (result.success) return result.data;
     throw new BadRequestException({
       statusCode: 400,
+      code: 'VALIDATION_FAILED',
       message: 'Validation failed',
       errors: toValidationErrors(result.error.issues),
     });

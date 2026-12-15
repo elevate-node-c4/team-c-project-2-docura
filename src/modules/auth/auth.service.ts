@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { AppException } from '../../common/errors/app.exception';
 import { createEvent, EventBus } from '../../common/events/event-bus';
 import { maskEmail } from '../../common/utils/mask-email';
@@ -35,7 +36,19 @@ const EMAIL_VERIFICATION = 'email_verification';
 const PASSWORD_RESET = 'password_reset';
 const BCRYPT_ROUNDS = 12;
 
-// Used for unknown emails to keep password-check timing comparable.
+
+export const RESET_MIN_RESPONSE_MS = 300;
+
+async function atLeast<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    const left = ms - (Date.now() - started);
+    if (left > 0) await sleep(left);
+  }
+}
+
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   'docura-invalid-login-placeholder',
   BCRYPT_ROUNDS,
@@ -72,7 +85,6 @@ export class AuthService {
       throw AuthErrors.invalidCredentials();
     }
 
-    // A correct password resets the consecutive-failure counter.
     await this.loginLimiter.reset(email);
 
     if (!user.emailVerifiedAt) {
@@ -205,8 +217,21 @@ export class AuthService {
     };
   }
 
-  async forgotPassword({ email }: ForgotPasswordDto) {
-    await this.limiter.reserve(PASSWORD_RESET, email, 'request');
+  forgotPassword({ email }: ForgotPasswordDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () =>
+      this.sendResetCode(email, 'first'),
+    );
+  }
+
+  resendResetCode({ email }: ForgotPasswordDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () =>
+      this.sendResetCode(email, 'resend'),
+    );
+  }
+
+
+  private async sendResetCode(email: string, kind: 'first' | 'resend') {
+    await this.limiter.reserve(PASSWORD_RESET, email, kind);
 
     const issued = await this.db.transaction(async (tx) => {
       const user = await this.users.findByEmailForUpdate(tx, email);
@@ -224,17 +249,19 @@ export class AuthService {
         issued.code.expiresAt,
       );
     }
-    // Do not reveal whether the email exists.
     return this.resetCodeSentResponse(
       email,
       new Date(Date.now() + CODE_TTL_SECONDS * 1000),
     );
   }
 
-  async verifyResetOtp({ email, code }: VerifyResetOtpDto) {
-    // Use the same failure shape to avoid account enumeration.
+  verifyResetOtp(dto: VerifyResetOtpDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () => this.checkResetCode(dto));
+  }
+
+  private async checkResetCode({ email, code }: VerifyResetOtpDto) {
     const user = await this.users.findByEmail(email);
-    if (!user) throw AuthErrors.codeNoLongerValid();
+    if (!user) throw AuthErrors.resetCodeInvalid();
 
     const outcome = await this.db.transaction(async (tx) => {
       const locked = await this.users.findAuthByIdForUpdate(tx, user.id);
@@ -252,7 +279,7 @@ export class AuthService {
       const reset = await this.resetAuthorizations.create(tx, locked.id);
       return { ok: true as const, reset };
     });
-    if (!outcome.ok) throw codeFailureError(outcome);
+    if (!outcome.ok) throw AuthErrors.resetCodeInvalid();
 
     return {
       code: 'RESET_CODE_VERIFIED',
@@ -307,9 +334,7 @@ export class AuthService {
       throw AuthErrors.resetTokenInvalid();
     }
 
-    // The owner proved access to the inbox, so a sign-in lockout from someone guessing
-    // the old password should not keep them out. The password is already changed, so
-    // a Redis failure here is logged by the limiter and not reported to the user.
+
     await this.loginLimiter.reset(result.user.email).catch(() => undefined);
 
     this.events.publish(

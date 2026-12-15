@@ -20,7 +20,7 @@ export class OtpRateLimiter {
   async reserve(
     purpose: CodePurpose,
     email: string,
-    kind: 'first' | 'resend' | 'request',
+    kind: 'first' | 'resend',
   ): Promise<void> {
     const prefix = `docura:v1:ratelimit:otp:${purpose}:${email}`;
     const keys = {
@@ -34,16 +34,13 @@ export class OtpRateLimiter {
         this.redis.get(keys.hourly),
         this.redis.get(keys.resends),
       ]);
-      const effectiveKind: 'first' | 'resend' =
-        kind === 'request' ? (resends === null ? 'first' : 'resend') : kind;
-
       if (Number(hourly ?? 0) >= OTP_LIMITS.MAX_CODES_PER_HOUR) {
         throw AuthErrors.hourlyLimitReached(
           await this.secondsLeft(keys.hourly),
         );
       }
       if (
-        effectiveKind === 'resend' &&
+        kind === 'resend' &&
         Number(resends ?? 0) >= OTP_LIMITS.MAX_RESENDS_PER_CODE
       ) {
         throw AuthErrors.resendLimitReached(
@@ -63,7 +60,7 @@ export class OtpRateLimiter {
         .multi()
         .incr(keys.hourly)
         .expire(keys.hourly, HOUR, 'NX');
-      if (effectiveKind === 'first') {
+      if (kind === 'first') {
         counters.set(keys.resends, '0', {
           expiration: { type: 'EX', value: HOUR },
         });

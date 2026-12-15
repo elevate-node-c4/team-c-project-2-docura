@@ -1,0 +1,74 @@
+import { Logger } from '@nestjs/common';
+import { validateEnv } from './env.validation';
+
+const valid = {
+  DATABASE_URL: 'postgresql://docura:pw@localhost:5432/docura',
+  REDIS_URL: 'redis://localhost:6379',
+  JWT_ACCESS_SECRET: 'a'.repeat(40),
+  JWT_ACCESS_TTL_SECONDS: '900',
+  JWT_REFRESH_TTL_DAYS: '30',
+  CODE_HASH_SECRET: 'b'.repeat(40),
+  SMTP_HOST: 'smtp.example.com',
+  SMTP_PORT: '465',
+  SMTP_SECURE: 'true',
+  SMTP_USER: '',
+  SMTP_PASS: '',
+  MAIL_FROM: 'DOCURA <no-reply@example.com>',
+};
+
+describe('validateEnv', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('accepts a complete environment and keeps the values as strings', () => {
+    const env = validateEnv({ ...valid, UNRELATED: 'kept' });
+    expect(env.JWT_ACCESS_TTL_SECONDS).toBe('900');
+    expect(env.SMTP_SECURE).toBe('true');
+    expect(env.UNRELATED).toBe('kept');
+  });
+
+  it('fails fast and names every missing or malformed variable', () => {
+    const broken: Record<string, string | undefined> = {
+      ...valid,
+      DATABASE_URL: undefined,
+      REDIS_URL: 'localhost:6379',
+      JWT_ACCESS_TTL_SECONDS: '15m',
+      SMTP_SECURE: 'yes',
+    };
+    expect(() => validateEnv(broken)).toThrow(
+      /DATABASE_URL: is required[\s\S]*REDIS_URL: must start with redis:\/\/[\s\S]*JWT_ACCESS_TTL_SECONDS: must be a whole number[\s\S]*SMTP_SECURE: must be true or false/,
+    );
+  });
+
+  it('never prints a secret value in the error', () => {
+    const secret = 'super-secret-value-that-must-not-leak';
+    try {
+      validateEnv({ ...valid, JWT_ACCESS_SECRET: secret, SMTP_PORT: 'x' });
+      throw new Error('expected validateEnv to throw');
+    } catch (error) {
+      expect((error as Error).message).toContain('SMTP_PORT');
+      expect((error as Error).message).not.toContain(secret);
+    }
+  });
+
+  it('only warns about a short secret outside production', () => {
+    const warn = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    expect(() =>
+      validateEnv({ ...valid, CODE_HASH_SECRET: 'short' }),
+    ).not.toThrow();
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('CODE_HASH_SECRET should be at least 32'),
+    );
+  });
+
+  it('refuses a short secret in production', () => {
+    expect(() =>
+      validateEnv({
+        ...valid,
+        NODE_ENV: 'production',
+        JWT_ACCESS_SECRET: 'short',
+      }),
+    ).toThrow(/JWT_ACCESS_SECRET should be at least 32/);
+  });
+});

@@ -13,6 +13,20 @@ import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
 import { type Database, DRIZZLE } from '../src/database/database.module';
+import {
+  appointments,
+  clinics,
+  doctorClinics,
+  doctorFavorites,
+  doctors,
+  medicalArticles,
+  notifications,
+  specialties,
+  users,
+} from '../src/database/schema';
+import { createEvent, EventBus } from '../src/common/events/event-bus';
+import { SessionsService } from '../src/modules/auth/sessions.service';
+import { eq } from 'drizzle-orm';
 import { MailService, type MailMessage } from '../src/mail/mail.module';
 import {
   AccessTokenGuard,
@@ -816,5 +830,346 @@ describe('AUTH-1 and AUTH-5 guest access and promotion', () => {
     await expect(
       quota.reserveMessage({ ...guest, deviceId: randomUUID() }),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe('CAT-1 and CAT-2 catalog discovery', () => {
+  const dental = randomUUID();
+  const mainClinic = randomUUID();
+  const alternateClinic = randomUUID();
+  const closedClinic = randomUUID();
+  const sara = randomUUID();
+  const secondDoctor = randomUUID();
+  const pendingDoctor = randomUUID();
+  const closedDoctor = randomUUID();
+  const inactiveDoctor = randomUUID();
+  const publishedArticle = randomUUID();
+  const draftArticle = randomUUID();
+  const futureArticle = randomUUID();
+  const patientId = randomUUID();
+  const newcomerId = randomUUID();
+  let patientAuthorization: string;
+  let newcomerAuthorization: string;
+
+  beforeAll(async () => {
+    const data = app.get<Database>(DRIZZLE);
+    const now = new Date();
+    await data.insert(specialties).values({ id: dental, name: 'Dentistry' });
+    await data.insert(clinics).values([
+      { id: mainClinic, name: 'Main Clinic' },
+      { id: alternateClinic, name: 'Alternate Clinic' },
+      { id: closedClinic, name: 'Closed Clinic', active: false },
+    ]);
+    await data.insert(doctors).values([
+      {
+        id: sara,
+        name: 'Sara Mahmoud',
+        specialtyId: dental,
+        verifiedAt: now,
+        ratingHundredths: 490,
+        completedVisitCount: 29,
+      },
+      {
+        id: secondDoctor,
+        name: 'Dentist Tarek',
+        specialtyId: dental,
+        verifiedAt: now,
+        ratingHundredths: 490,
+        completedVisitCount: 20,
+      },
+      {
+        id: pendingDoctor,
+        name: 'Pending Mahmoud',
+        specialtyId: dental,
+        ratingHundredths: 500,
+      },
+      {
+        id: closedDoctor,
+        name: 'Closed Mahmoud',
+        specialtyId: dental,
+        verifiedAt: now,
+      },
+      {
+        id: inactiveDoctor,
+        name: 'Inactive Mahmoud',
+        specialtyId: dental,
+        verifiedAt: now,
+        active: false,
+      },
+    ]);
+    await data.insert(doctorClinics).values([
+      { doctorId: sara, clinicId: mainClinic, feePiastres: 40000 },
+      { doctorId: sara, clinicId: alternateClinic, feePiastres: 35050 },
+      { doctorId: sara, clinicId: closedClinic, feePiastres: 1000 },
+      { doctorId: secondDoctor, clinicId: mainClinic, feePiastres: 50000 },
+      { doctorId: pendingDoctor, clinicId: mainClinic, feePiastres: 50000 },
+      { doctorId: closedDoctor, clinicId: closedClinic, feePiastres: 50000 },
+      { doctorId: inactiveDoctor, clinicId: mainClinic, feePiastres: 50000 },
+    ]);
+    const article = {
+      summary: 'Article summary',
+      content: 'Complete article body',
+    };
+    await data.insert(medicalArticles).values([
+      {
+        ...article,
+        id: publishedArticle,
+        title: 'Published',
+        publishedAt: now,
+      },
+      { ...article, id: draftArticle, title: 'Draft' },
+      {
+        ...article,
+        id: futureArticle,
+        title: 'Scheduled',
+        publishedAt: new Date(now.getTime() + 86400000),
+      },
+    ]);
+    await data.insert(users).values([
+      {
+        id: patientId,
+        name: 'Returning Patient',
+        email: 'catalog-returning@example.test',
+        phone: '01012345678',
+        gender: 'male',
+        passwordHash: 'fixture',
+        emailVerifiedAt: now,
+      },
+      {
+        id: newcomerId,
+        name: 'New Patient',
+        email: 'catalog-new@example.test',
+        phone: '01012345678',
+        gender: 'male',
+        passwordHash: 'fixture',
+        emailVerifiedAt: now,
+      },
+    ]);
+    await data
+      .insert(doctorFavorites)
+      .values({ userId: patientId, doctorId: sara });
+    await data.insert(notifications).values({ userId: patientId });
+    await data.insert(appointments).values([
+      {
+        userId: patientId,
+        doctorId: sara,
+        clinicId: mainClinic,
+        startsAt: new Date(now.getTime() + 86400000),
+        status: 'confirmed',
+      },
+      {
+        userId: patientId,
+        doctorId: secondDoctor,
+        clinicId: mainClinic,
+        startsAt: new Date(now.getTime() - 86400000),
+        status: 'completed',
+      },
+      {
+        userId: patientId,
+        doctorId: secondDoctor,
+        clinicId: mainClinic,
+        startsAt: new Date(now.getTime() + 86000000),
+        status: 'cancelled',
+      },
+    ]);
+    const sessions = app.get(SessionsService);
+    const patient = await sessions.start(data, {
+      id: patientId,
+      emailVerified: true,
+    });
+    const newcomer = await sessions.start(data, {
+      id: newcomerId,
+      emailVerified: true,
+    });
+    patientAuthorization = `Bearer ${patient.accessToken}`;
+    newcomerAuthorization = `Bearer ${newcomer.accessToken}`;
+  });
+
+  it('assembles Home with stable public cards, active clinic fees, and private patient sections', async () => {
+    const first = await http().get('/api/catalog/home').expect(200);
+    expect(first.body.categories).toMatchObject([
+      { id: dental, name: 'Dentistry' },
+    ]);
+    expect(first.body.topDoctors).toMatchObject([
+      { id: sara, consultationFee: { amount: 350.5, currency: 'EGP' } },
+      { id: secondDoctor },
+    ]);
+    expect(first.body.articles).toMatchObject([{ id: publishedArticle }]);
+    expect(first.body).not.toHaveProperty('patient');
+    expect(first.body).not.toHaveProperty('recentVisit');
+    expect(first.body.topDoctors[0]).not.toHaveProperty('isFavorite');
+
+    const returning = await http()
+      .get('/api/catalog/home')
+      .set('authorization', patientAuthorization)
+      .expect(200);
+    expect(returning.headers['cache-control']).toBe('no-store');
+    expect(returning.body).toMatchObject({
+      patient: { name: 'Returning Patient' },
+      hasUnreadNotifications: true,
+      upcomingAppointment: { doctorId: sara },
+      recentVisit: { doctorId: secondDoctor },
+      topDoctors: [
+        { id: sara, isFavorite: true },
+        { id: secondDoctor, isFavorite: false },
+      ],
+    });
+    const newcomer = await http()
+      .get('/api/catalog/home')
+      .set('authorization', newcomerAuthorization)
+      .expect(200);
+    expect(newcomer.body.patient.name).toBe('New Patient');
+    expect(newcomer.body).not.toHaveProperty('upcomingAppointment');
+    expect(newcomer.body).not.toHaveProperty('recentVisit');
+    expect(newcomer.body.topDoctors[0].isFavorite).toBe(false);
+    await http().get('/api/catalog/home').expect(200, first.body);
+  });
+
+  it('lists only published articles with readable detail', async () => {
+    const list = await http().get('/api/catalog/articles').expect(200);
+    expect(list.body).toMatchObject([{ id: publishedArticle }]);
+    expect(list.body[0]).not.toHaveProperty('content');
+    const published = await http()
+      .get(`/api/catalog/articles/${publishedArticle}`)
+      .expect(200);
+    expect(published.body.content).toBe('Complete article body');
+    await http().get(`/api/catalog/articles/${draftArticle}`).expect(404);
+    await http().get(`/api/catalog/articles/${futureArticle}`).expect(404);
+  });
+
+  it('groups deterministic, case-insensitive partial matches and handles short and empty results', async () => {
+    await http()
+      .get('/api/catalog/search/suggestions?q=DeN')
+      .expect(200, {
+        specialties: [{ id: dental, name: 'Dentistry', type: 'Speciality' }],
+        doctors: [{ id: secondDoctor, name: 'Dentist Tarek', type: 'Doctor' }],
+      });
+    await http()
+      .get('/api/catalog/search/suggestions?q=mahmoud')
+      .expect(200, {
+        specialties: [],
+        doctors: [{ id: sara, name: 'Sara Mahmoud', type: 'Doctor' }],
+      });
+    for (const q of ['', 'd', 'not-a-name', '%_']) {
+      await http()
+        .get('/api/catalog/search/suggestions')
+        .query({ q })
+        .expect(200, { specialties: [], doctors: [] });
+    }
+  });
+
+  it('updates history recency, isolates users and guests, and persists deletion', async () => {
+    const guest = await http().post('/api/auth/guest').expect(201);
+    const path = '/api/catalog/search/history';
+    const guestToken = String(guest.body.guestToken);
+    await http().get(path).expect(401);
+    for (const term of ['Dentistry', 'Cardiology', '  DENTISTRY  ']) {
+      await http()
+        .post(path)
+        .set('x-guest-token', guestToken)
+        .send({ term })
+        .expect(204);
+    }
+    const guestHistory = await http()
+      .get(path)
+      .set('x-guest-token', guestToken)
+      .expect(200);
+    expect(guestHistory.body).toMatchObject([
+      { term: 'DENTISTRY' },
+      { term: 'Cardiology' },
+    ]);
+    await http()
+      .get(path)
+      .set('authorization', newcomerAuthorization)
+      .expect(200, []);
+    await http()
+      .delete(`${path}/${guestHistory.body[0].id}`)
+      .set('authorization', patientAuthorization)
+      .expect(204);
+    await http()
+      .get(path)
+      .set('x-guest-token', guestToken)
+      .expect(200, guestHistory.body);
+    await http()
+      .delete(`${path}/${guestHistory.body[0].id}`)
+      .set('x-guest-token', guestToken)
+      .expect(204);
+    const remaining = await http()
+      .get(path)
+      .set('x-guest-token', guestToken)
+      .expect(200);
+    expect(remaining.body).toMatchObject([{ term: 'Cardiology' }]);
+    await http()
+      .post('/api/auth/guest/claim')
+      .set('authorization', patientAuthorization)
+      .set('x-guest-token', guestToken)
+      .expect(200);
+    await app.get(GuestPromotionService).processNext();
+    const promoted = await http()
+      .get(path)
+      .set('authorization', patientAuthorization)
+      .expect(200);
+    expect(promoted.body).toMatchObject([{ term: 'Cardiology' }]);
+    await http()
+      .delete(path)
+      .set('authorization', patientAuthorization)
+      .expect(204);
+    await http()
+      .get(path)
+      .set('authorization', patientAuthorization)
+      .expect(200, []);
+  });
+
+  it('keeps cleared searches deleted when an account has a queued guest transfer', async () => {
+    const guest = await http().post('/api/auth/guest').expect(201);
+    const token = String(guest.body.guestToken);
+    const path = '/api/catalog/search/history';
+    await http()
+      .post(path)
+      .set('x-guest-token', token)
+      .send({ term: 'Neurology' })
+      .expect(204);
+    await http()
+      .post('/api/auth/guest/claim')
+      .set('authorization', patientAuthorization)
+      .set('x-guest-token', token)
+      .expect(200);
+    await http()
+      .delete(path)
+      .set('authorization', patientAuthorization)
+      .expect(204);
+    await app.get(GuestPromotionService).processNext();
+    await http()
+      .get(path)
+      .set('authorization', patientAuthorization)
+      .expect(200, []);
+  });
+
+  it('invalidates warmed public entries after a catalog event', async () => {
+    await http().get('/api/catalog/search/suggestions?q=mahmoud').expect(200);
+    const data = app.get<Database>(DRIZZLE);
+    await data
+      .update(doctors)
+      .set({ active: false })
+      .where(eq(doctors.id, sara));
+    const epochKey = 'docura:v1:catalog:epoch';
+    const before = await redis.get(epochKey);
+    app
+      .get(EventBus)
+      .publish(createEvent('doctor.deactivated', { doctorId: sara }));
+    for (
+      let attempt = 0;
+      attempt < 20 && (await redis.get(epochKey)) === before;
+      attempt++
+    ) {
+      await sleep(25);
+    }
+    expect(await redis.get(epochKey)).not.toBe(before);
+    await http().get('/api/catalog/search/suggestions?q=mahmoud').expect(200, {
+      specialties: [],
+      doctors: [],
+    });
+    const home = await http().get('/api/catalog/home').expect(200);
+    expect(home.body.topDoctors).toMatchObject([{ id: secondDoctor }]);
   });
 });

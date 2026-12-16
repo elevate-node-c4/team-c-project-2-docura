@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { and, desc, eq, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
   type Database,
   type DbOrTx,
@@ -8,11 +8,13 @@ import {
 import {
   aiConversations,
   type ConversationMessage,
+  guestPromotionOutbox,
   recentSearches,
 } from '../../database/schema';
 import { GuestSessionsService } from './guest-sessions.service';
 
 export type HistoryOwner = { userId: string } | { guestId: string };
+const SEARCH_HISTORY_LIMIT = 20;
 
 @Injectable()
 export class GuestHistoryService {
@@ -25,7 +27,7 @@ export class GuestHistoryService {
     const term = input.trim().replace(/\s+/g, ' ');
     if (!term) return;
 
-    await this.withOwner(owner, async (db) => {
+    await this.withSearchWrite(owner, async (db) => {
       const ownerColumn =
         'guestId' in owner ? recentSearches.guestId : recentSearches.userId;
       await db
@@ -34,11 +36,53 @@ export class GuestHistoryService {
           ...owner,
           term,
           normalizedTerm: term.normalize('NFKC').toLowerCase(),
+          searchedAt: sql`clock_timestamp()`,
         })
         .onConflictDoUpdate({
           target: [ownerColumn, recentSearches.normalizedTerm],
-          set: { term, searchedAt: sql`now()` },
+          set: { term, searchedAt: sql`clock_timestamp()` },
         });
+      await this.pruneSearches(db, owner);
+    });
+  }
+
+  readSearches(owner: HistoryOwner) {
+    return this.withOwner(owner, (db) => this.searchList(db, owner));
+  }
+
+  async deleteSearches(owner: HistoryOwner, id?: string): Promise<void> {
+    await this.withSearchWrite(owner, async (db) => {
+      const [removed] = await db
+        .delete(recentSearches)
+        .where(
+          and(
+            this.searchOwner(owner),
+            id ? eq(recentSearches.id, id) : undefined,
+          ),
+        )
+        .returning({ normalizedTerm: recentSearches.normalizedTerm });
+      if ('guestId' in owner || (id && !removed)) return;
+
+      // Clear the same searches from pending transfers so a later import cannot restore them.
+      const pendingGuests = db
+        .select({ id: guestPromotionOutbox.guestId })
+        .from(guestPromotionOutbox)
+        .where(
+          and(
+            eq(guestPromotionOutbox.userId, owner.userId),
+            isNull(guestPromotionOutbox.processedAt),
+          ),
+        );
+      await db
+        .delete(recentSearches)
+        .where(
+          and(
+            inArray(recentSearches.guestId, pendingGuests),
+            id
+              ? eq(recentSearches.normalizedTerm, removed.normalizedTerm)
+              : undefined,
+          ),
+        );
     });
   }
 
@@ -77,19 +121,12 @@ export class GuestHistoryService {
 
   async read(owner: HistoryOwner) {
     return this.withOwner(owner, async (db) => {
-      const searchOwner =
-        'guestId' in owner
-          ? eq(recentSearches.guestId, owner.guestId)
-          : eq(recentSearches.userId, owner.userId);
-      const searches = await db
-        .select({
-          term: recentSearches.term,
-          searchedAt: recentSearches.searchedAt,
-        })
-        .from(recentSearches)
-        .where(searchOwner)
-        .orderBy(desc(recentSearches.searchedAt))
-        .limit(20);
+      const searches = (await this.searchList(db, owner)).map(
+        ({ term, searchedAt }) => ({
+          term,
+          searchedAt,
+        }),
+      );
       const conversations = await db
         .select({
           id: aiConversations.id,
@@ -118,17 +155,68 @@ export class GuestHistoryService {
   }
 
   async transfer(db: DbOrTx, guestId: string, userId: string): Promise<void> {
+    await this.lockPatientSearches(db, userId);
     await db.execute(sql`
       INSERT INTO ${recentSearches} (user_id, term, normalized_term, searched_at)
       SELECT ${userId}::uuid, term, normalized_term, searched_at FROM ${recentSearches}
       WHERE ${recentSearches.guestId} = ${guestId}
       ON CONFLICT (user_id, normalized_term) DO NOTHING
     `);
+    await this.pruneSearches(db, { userId });
     await db.delete(recentSearches).where(eq(recentSearches.guestId, guestId));
     await db
       .update(aiConversations)
       .set({ guestId: null, userId })
       .where(eq(aiConversations.guestId, guestId));
+  }
+
+  private searchList(db: DbOrTx, owner: HistoryOwner) {
+    return db
+      .select({
+        id: recentSearches.id,
+        term: recentSearches.term,
+        searchedAt: recentSearches.searchedAt,
+      })
+      .from(recentSearches)
+      .where(this.searchOwner(owner))
+      .orderBy(desc(recentSearches.searchedAt), desc(recentSearches.id))
+      .limit(SEARCH_HISTORY_LIMIT);
+  }
+
+  private pruneSearches(db: DbOrTx, owner: HistoryOwner) {
+    const overflow = db
+      .select({ id: recentSearches.id })
+      .from(recentSearches)
+      .where(this.searchOwner(owner))
+      .orderBy(desc(recentSearches.searchedAt), desc(recentSearches.id))
+      .offset(SEARCH_HISTORY_LIMIT);
+    return db
+      .delete(recentSearches)
+      .where(inArray(recentSearches.id, overflow));
+  }
+
+  private searchOwner(owner: HistoryOwner) {
+    return 'guestId' in owner
+      ? eq(recentSearches.guestId, owner.guestId)
+      : eq(recentSearches.userId, owner.userId);
+  }
+
+  private lockPatientSearches(db: DbOrTx, userId: string) {
+    // Serialize a patient's history edits with pending AUTH-5 transfers.
+    return db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${'search-history:' + userId}, 0))`,
+    );
+  }
+
+  private withSearchWrite<T>(
+    owner: HistoryOwner,
+    run: (db: DbOrTx) => Promise<T>,
+  ) {
+    if ('guestId' in owner) return this.withOwner(owner, run);
+    return this.db.transaction(async (tx) => {
+      await this.lockPatientSearches(tx, owner.userId);
+      return run(tx);
+    });
   }
 
   private conversationOwner(owner: HistoryOwner) {

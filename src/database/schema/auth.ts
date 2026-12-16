@@ -16,6 +16,7 @@ export const users = pgTable(
   {
     id: uuid('id').primaryKey().defaultRandom(),
     name: text('name').notNull(),
+    avatarUrl: text('avatar_url'),
     email: citext('email').notNull().unique(), 
     phone: text('phone').notNull(),
     gender: genderEnum('gender').notNull(),

@@ -5,6 +5,7 @@ import { AppService } from './app.service';
 import { EventsModule } from './common/events/event-bus';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -14,6 +15,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     EventsModule,
     AuthModule,
+    CatalogModule,
   ],
   controllers: [AppController],
   providers: [AppService],

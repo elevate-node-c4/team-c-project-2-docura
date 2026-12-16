@@ -12,6 +12,8 @@ import { EventsModule } from './common/events/event-bus';
 import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
+import { FavoritesModule } from './modules/catalog/favorites/favorites.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -25,6 +27,8 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     EventsModule,
     AuthModule,
+    CatalogModule,
+    FavoritesModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],

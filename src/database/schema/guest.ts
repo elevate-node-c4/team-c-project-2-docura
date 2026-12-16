@@ -52,6 +52,16 @@ export const recentSearches = pgTable(
     ),
     uniqueIndex('recent_searches_guest_term').on(t.guestId, t.normalizedTerm),
     uniqueIndex('recent_searches_user_term').on(t.userId, t.normalizedTerm),
+    index('recent_searches_guest_recent').on(
+      t.guestId,
+      t.searchedAt.desc(),
+      t.id.desc(),
+    ),
+    index('recent_searches_user_recent').on(
+      t.userId,
+      t.searchedAt.desc(),
+      t.id.desc(),
+    ),
   ],
 );
 

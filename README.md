@@ -211,6 +211,7 @@ Workers use row locks so only one instance processes a job at a time. The transf
 | `GET /api/catalog/home` | Public categories, Top Doctors, article teasers, search and Ask a Doctor prompts. Verified patients also receive their name, optional avatar, unread indicator, favorite state, and any eligible upcoming appointment or recent visit. |
 | `GET /api/catalog/categories` | Categories in name order. |
 | `GET /api/catalog/top-doctors` | Eligible doctor cards using the same ordering and fee as Home, with favorite state for verified patients. |
+| `GET /api/catalog/doctors` | Search results (CAT-3). Optional `q` (doctor or specialty name), `specialtyId`, `sort` (`recommended`, `price_low_to_high`, `price_high_to_low`), `page` and `limit` (default 10, maximum 50). No match returns `200` with the code `NO_DOCTORS_FOUND`. |
 | `GET /api/catalog/articles` | Published article cards, most recent first. |
 | `GET /api/catalog/articles/:id` | Full published article body. Draft, scheduled, and unknown articles return `404`. |
 | `GET /api/catalog/search/suggestions?q=den` | An object with `specialties` and `doctors` arrays. Render the specialty group first. Each item contains an ID, name, and type. |
@@ -221,7 +222,7 @@ Workers use row locks so only one instance processes a job at a time. The transf
 
 Send a verified patient's bearer token for personalized data, or `X-Guest-Token` for guest history. Public catalog reads also accept requests without credentials. The category, Top Doctors, and article lists accept `limit` (default 20, maximum 50) and `offset` (default 0).
 
-Doctor cards include active verified doctors with an active listing at an active clinic. The price is the **lowest eligible clinic fee in EGP**. Top Doctors order by rating, completed-visit count, rating count, then ID. Suggestions match case-insensitive substrings. Within each group, exact names come first, then earlier matches and name/ID ties. Queries shorter than two characters return empty groups. Search history reuses AUTH-5 storage and transfer.
+Doctor cards include active verified doctors with an active listing at an active clinic. The price is the **lowest eligible clinic fee in EGP**. Top Doctors order by rating, completed-visit count, rating count, then ID. Search results use the same doctors and the same fee; Most Recommended orders by `(rating × reviews + 3 × 10) / (reviews + 10)`, so a few perfect reviews do not outrank many good ones, then by ID. Suggestions match case-insensitive substrings. Within each group, exact names come first, then earlier matches and name/ID ties. Queries shorter than two characters return empty groups. Search history reuses AUTH-5 storage and transfer.
 
 Catalog, booking, favorites, and notifications code should share the tables in `src/database/schema/catalog.ts`. Home reads the next confirmed appointment, most recent completed visit, unread notification state, and favorites from those tables. The patient greeting uses `Africa/Cairo`. A booking writer should store the selected doctor-clinic pair. Search Results and Filters can use the doctor eligibility and lowest-fee rules in `CatalogService`.
 

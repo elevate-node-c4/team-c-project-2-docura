@@ -2,13 +2,17 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   exists,
+  ilike,
   inArray,
   isNotNull,
   isNull,
   lte,
+  min,
+  or,
   sql,
 } from 'drizzle-orm';
 import { type Database, InjectDb } from '../../database/database.module';
@@ -24,6 +28,7 @@ import {
   users,
 } from '../../database/schema';
 import { CatalogCache } from './catalog-cache.service';
+import type { SearchDoctorsDto } from './dto/search-doctors.dto';
 
 const articleCard = {
   id: medicalArticles.id,
@@ -213,6 +218,103 @@ export class CatalogService {
     });
   }
 
+  async searchDoctors(query: SearchDoctorsDto) {
+    const { q, specialtyId, sort, page, limit } = query;
+
+    // 1. The price on the card: the doctor's lowest fee at an active clinic.
+    const listings = this.activeClinicListings().as('active_listings');
+    const lowestFees = this.db
+      .select({
+        doctorId: listings.doctorId,
+        fee: min(listings.fee).as('fee'),
+      })
+      .from(listings)
+      .groupBy(listings.doctorId)
+      .as('lowest_fees');
+
+    // 2. Which doctors to show.
+    const conditions = [
+      isNotNull(doctors.verifiedAt),
+      eq(doctors.active, true),
+    ];
+    if (specialtyId) {
+      conditions.push(eq(doctors.specialtyId, specialtyId));
+    }
+    const text = q ? `%${escapeSearchText(q)}%` : undefined;
+    const matchesText = text
+      ? or(ilike(doctors.name, text), ilike(specialties.name, text))
+      : undefined;
+    const where = and(...conditions, matchesText);
+
+    // 3. The order.
+    // Most Recommended: every doctor starts with 10 imaginary reviews of 3 stars,
+    // so one 5-star review does not beat a 4.8 rating from 200 patients.
+    let order = desc(
+      sql`(${doctors.ratingHundredths} * ${doctors.ratingCount} + 300 * 10) / (${doctors.ratingCount} + 10.0)`,
+    );
+    if (sort === 'price_low_to_high') {
+      order = asc(lowestFees.fee);
+    }
+    if (sort === 'price_high_to_low') {
+      order = desc(lowestFees.fee);
+    }
+
+    // 4. Read one page. Doctors with the same price or score are ordered by id,
+    // so no doctor is repeated or skipped between pages.
+    const rows = await this.db
+      .select({
+        id: doctors.id,
+        name: doctors.name,
+        photoUrl: doctors.photoUrl,
+        specialty: specialties.name,
+        specialtyId: specialties.id,
+        ratingHundredths: doctors.ratingHundredths,
+        ratingCount: doctors.ratingCount,
+        feePiastres: lowestFees.fee,
+      })
+      .from(doctors)
+      .innerJoin(specialties, eq(specialties.id, doctors.specialtyId))
+      .innerJoin(lowestFees, eq(lowestFees.doctorId, doctors.id))
+      .where(where)
+      .orderBy(order, asc(doctors.id))
+      .limit(limit)
+      .offset((page - 1) * limit);
+
+    // 5. Count all matches, for the page numbers.
+    const [{ total }] = await this.db
+      .select({ total: count() })
+      .from(doctors)
+      .innerJoin(specialties, eq(specialties.id, doctors.specialtyId))
+      .innerJoin(lowestFees, eq(lowestFees.doctorId, doctors.id))
+      .where(where);
+
+    // 6. Build the answer. The cards look the same as the Top Doctors cards.
+    const cards = rows.map(({ ratingHundredths, feePiastres, ...card }) => ({
+      ...card,
+      rating: ratingHundredths / 100,
+      consultationFee: { amount: Number(feePiastres) / 100, currency: 'EGP' },
+    }));
+
+    return {
+      code: total > 0 ? 'DOCTORS_FOUND' : 'NO_DOCTORS_FOUND',
+      message:
+        total > 0
+          ? 'Doctors found'
+          : 'No results found! Try adjusting your search to find what you are looking for',
+      data: {
+        doctors: cards,
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+        // Sent back so the app can keep the search and sort on the screen.
+        applied: { q: q ?? null, specialtyId: specialtyId ?? null, sort },
+      },
+    };
+  }
+
   private activeClinicListings() {
     return this.db
       .select({
@@ -336,4 +438,9 @@ export class CatalogService {
       .limit(1);
     return visit;
   }
+}
+
+/** In SQL, % and _ mean "anything". This makes them normal characters. */
+function escapeSearchText(text: string): string {
+  return text.replace(/[\\%_]/g, '\\$&');
 }

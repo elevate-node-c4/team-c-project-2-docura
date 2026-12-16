@@ -1,3 +1,4 @@
+
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller';
@@ -6,6 +7,7 @@ import { EventsModule } from './common/events/event-bus';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { FavoritesModule } from './modules/catalog/favorites/favorites.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -16,6 +18,7 @@ import { RedisModule } from './redis/redis.module';
     EventsModule,
     AuthModule,
     CatalogModule,
+    FavoritesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -330,8 +330,17 @@ describe('Empty state', () => {
         pagination: { page: 1, limit: 10, total: 0, totalPages: 0 },
         applied: {
           q: 'zzzz',
-          specialtyId: dentistryId,
           sort: 'price_low_to_high',
+          gender: [],
+          availability: [],
+          place: [],
+          title: [],
+          governorateId: null,
+          cityId: null,
+          specialtyId: dentistryId,
+          minPrice: null,
+          maxPrice: null,
+          minRating: null,
         },
       },
     });

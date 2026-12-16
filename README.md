@@ -211,7 +211,9 @@ Workers use row locks so only one instance processes a job at a time. The transf
 | `GET /api/catalog/home` | Public categories, Top Doctors, article teasers, search and Ask a Doctor prompts. Verified patients also receive their name, optional avatar, unread indicator, favorite state, and any eligible upcoming appointment or recent visit. |
 | `GET /api/catalog/categories` | Categories in name order. |
 | `GET /api/catalog/top-doctors` | Eligible doctor cards using the same ordering and fee as Home, with favorite state for verified patients. |
-| `GET /api/catalog/doctors` | Search results (CAT-3). Optional `q` (doctor or specialty name), `specialtyId`, `sort` (`recommended`, `price_low_to_high`, `price_high_to_low`), `page` and `limit` (default 10, maximum 50). No match returns `200` with the code `NO_DOCTORS_FOUND`. |
+| `GET /api/catalog/doctors` | Search results (CAT-3) with the nine filters below (CAT-4). Optional `q` (doctor or specialty name), `specialtyId`, `sort` (`recommended`, `price_low_to_high`, `price_high_to_low`), `page` and `limit` (default 10, maximum 50). No match returns `200` with the code `NO_DOCTORS_FOUND`. |
+| `GET /api/catalog/governorates` | Governorates in name order, for the Filter screen. |
+| `GET /api/catalog/governorates/:id/cities` | Cities of one governorate in name order. |
 | `GET /api/catalog/articles` | Published article cards, most recent first. |
 | `GET /api/catalog/articles/:id` | Full published article body. Draft, scheduled, and unknown articles return `404`. |
 | `GET /api/catalog/search/suggestions?q=den` | An object with `specialties` and `doctors` arrays. Render the specialty group first. Each item contains an ID, name, and type. |
@@ -228,6 +230,26 @@ Catalog, booking, favorites, and notifications code should share the tables in `
 
 Redis caches public Home sections for 45–54 seconds and suggestions for 30–39 seconds. Reads fall back to PostgreSQL if Redis is unavailable. Catalog writers should publish events after committing changes. `CatalogCache` listens to doctor, clinic, specialty, article, and appointment-completed events. The event consumer rotates the cache generation, and the TTL bounds staleness if delivery is interrupted. Concurrent cache fills share one query per API instance and expiry has a small randomized spread. Patient details and history are fetched outside the shared cache.
 
+### Doctor filters (CAT-4)
+
+All filters of `GET /api/catalog/doctors` are optional and work together with search, sort and pages. A filter that is not sent does not limit anything.
+
+| Filter | Values |
+| --- | --- |
+| `gender` | `male`, `female` |
+| `availability` | `any_day`, `today`, `tomorrow` |
+| `place` | `clinic`, `center`, `hospital` |
+| `title` | `professor`, `consultant`, `specialist` |
+| `governorateId`, `cityId` | IDs from the two lists above. A city outside the governorate returns `400` with the code `CITY_NOT_IN_GOVERNORATE`. |
+| `specialtyId` | An ID from `/api/catalog/categories` |
+| `minPrice`, `maxPrice` | Whole EGP from 0 to 1000. `maxPrice=1000` means 1000 and above. |
+| `minRating` | 1 to 5, meaning that many stars and above |
+
+- The first four accept several values: `?gender=male,female` or `?gender=male&gender=female`. Choosing every value is the same as choosing none, and `any_day` turns the availability filter off.
+- `today` and `tomorrow` are days in `Africa/Cairo`. The doctor needs a row in `slots` that is in the future and has no appointment at that time, except a cancelled one. When slot holds are added in Sprint 3, an active hold should also block the slot in `hasFreeSlot()`.
+- Place, location and availability must match at the same clinic. Price uses the fee on the card.
+- Gender, title, place type and city can be empty in the database. Such a doctor is hidden only while that filter is used.
+
 ### Local catalog demo
 
 Apply the migrations and optionally seed example categories, doctors, clinic fees, and articles. Set `DATABASE_URL` to a development database. If you use the local config from the DOCURA setup, run:
@@ -238,3 +260,10 @@ node --env-file=config/.env.docura.local -r ts-node/register scripts/seed-catalo
 ```
 
 The seed is safe to rerun with the same IDs. Run it against your development database and restart the API or allow the public cache TTL to pass before checking a previously cached Home.
+
+For the filters, add 60 sample doctors and then their genders, titles, cities and free slots for the next 7 days. Both read `config/.env.dev`. Run the second one again when the slots are over.
+
+```powershell
+npx ts-node src/database/seed.doctors.ts
+npx ts-node src/database/seed.filters.ts
+```

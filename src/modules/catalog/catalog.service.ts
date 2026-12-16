@@ -6,29 +6,41 @@ import {
   desc,
   eq,
   exists,
+  gt,
+  gte,
   ilike,
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   min,
+  ne,
+  notExists,
   or,
   sql,
 } from 'drizzle-orm';
 import { type Database, InjectDb } from '../../database/database.module';
 import {
   appointments,
+  cities,
   clinics,
   doctorClinics,
   doctorFavorites,
   doctors,
+  doctorTitleEnum,
+  genderEnum,
+  governorates,
   medicalArticles,
   notifications,
+  placeTypeEnum,
+  slots,
   specialties,
   users,
 } from '../../database/schema';
 import { CatalogCache } from './catalog-cache.service';
-import type { SearchDoctorsDto } from './dto/search-doctors.dto';
+import { CatalogErrors } from './catalog.errors';
+import { HIGHEST_PRICE, type SearchDoctorsDto } from './dto/search-doctors.dto';
 
 const articleCard = {
   id: medicalArticles.id,
@@ -128,6 +140,20 @@ export class CatalogService {
       .offset(offset);
   }
 
+  /** For the Governorate dropdown on the Filter screen. */
+  governorates() {
+    return this.db.select().from(governorates).orderBy(asc(governorates.name));
+  }
+
+  /** For the City dropdown: only the cities of the chosen governorate. */
+  cities(governorateId: string) {
+    return this.db
+      .select({ id: cities.id, name: cities.name })
+      .from(cities)
+      .where(eq(cities.governorateId, governorateId))
+      .orderBy(asc(cities.name));
+  }
+
   async doctorList(limit: number, offset: number, userId?: string) {
     const cards = await this.topDoctors(limit, offset);
     if (!userId) return cards;
@@ -220,6 +246,8 @@ export class CatalogService {
 
   async searchDoctors(query: SearchDoctorsDto) {
     const { q, specialtyId, sort, page, limit } = query;
+    const { gender, title, minPrice, maxPrice, minRating } = query;
+    await this.checkCity(query.cityId, query.governorateId);
 
     // 1. The price on the card: the doctor's lowest fee at an active clinic.
     const listings = this.activeClinicListings().as('active_listings');
@@ -236,9 +264,26 @@ export class CatalogService {
     const conditions = [
       isNotNull(doctors.verifiedAt),
       eq(doctors.active, true),
+      this.hasMatchingClinic(query),
     ];
     if (specialtyId) {
       conditions.push(eq(doctors.specialtyId, specialtyId));
+    }
+    if (someChecked(gender, genderEnum.enumValues)) {
+      conditions.push(inArray(doctors.gender, gender));
+    }
+    if (someChecked(title, doctorTitleEnum.enumValues)) {
+      conditions.push(inArray(doctors.title, title));
+    }
+    if (minRating) {
+      conditions.push(gte(doctors.ratingHundredths, minRating * 100));
+    }
+    // The price filter uses the price on the card. Fees are saved in piasters.
+    if (minPrice) {
+      conditions.push(gte(lowestFees.fee, minPrice * 100));
+    }
+    if (maxPrice !== undefined && maxPrice < HIGHEST_PRICE) {
+      conditions.push(lte(lowestFees.fee, maxPrice * 100));
     }
     const text = q ? `%${escapeSearchText(q)}%` : undefined;
     const matchesText = text
@@ -309,10 +354,114 @@ export class CatalogService {
           total,
           totalPages: Math.ceil(total / limit),
         },
-        // Sent back so the app can keep the search and sort on the screen.
-        applied: { q: q ?? null, specialtyId: specialtyId ?? null, sort },
+        // Sent back so the app can keep the search, sort and filters on the screen.
+        applied: {
+          q: q ?? null,
+          sort,
+          gender,
+          availability: query.availability,
+          place: query.place,
+          title,
+          governorateId: query.governorateId ?? null,
+          cityId: query.cityId ?? null,
+          specialtyId: specialtyId ?? null,
+          minPrice: minPrice ?? null,
+          maxPrice: maxPrice ?? null,
+          minRating: minRating ?? null,
+        },
       },
     };
+  }
+
+  private async checkCity(cityId?: string, governorateId?: string) {
+    if (!cityId) return;
+
+    const [city] = await this.db
+      .select()
+      .from(cities)
+      .where(eq(cities.id, cityId));
+    if (!city || (governorateId && city.governorateId !== governorateId)) {
+      throw CatalogErrors.cityNotInGovernorate();
+    }
+  }
+
+  /**
+   * The doctor has one open clinic that matches the place, location and availability
+   * filters together. A doctor who is free today in Giza, but not in Cairo, does not
+   * match "Cairo" + "Today".
+   */
+  private hasMatchingClinic(query: SearchDoctorsDto) {
+    const { place, governorateId, cityId, availability } = query;
+
+    const conditions = [
+      eq(doctorClinics.doctorId, doctors.id),
+      eq(doctorClinics.active, true),
+      eq(clinics.active, true),
+    ];
+    if (someChecked(place, placeTypeEnum.enumValues)) {
+      conditions.push(inArray(clinics.placeType, place));
+    }
+    if (governorateId) {
+      conditions.push(eq(cities.governorateId, governorateId));
+    }
+    if (cityId) {
+      conditions.push(eq(clinics.cityId, cityId));
+    }
+    if (availability.length > 0 && !availability.includes('any_day')) {
+      conditions.push(this.hasFreeSlot(availability));
+    }
+
+    return exists(
+      this.db
+        .select({ id: clinics.id })
+        .from(doctorClinics)
+        .innerJoin(clinics, eq(clinics.id, doctorClinics.clinicId))
+        .leftJoin(cities, eq(cities.id, clinics.cityId))
+        .where(and(...conditions)),
+    );
+  }
+
+  /** The clinic has a slot on one of these days that is not booked and not in the past. */
+  private hasFreeSlot(days: SearchDoctorsDto['availability']) {
+    const now = new Date();
+
+    // Midnight in Egypt: 1 is the start of tomorrow, 2 is the start of the day after.
+    const midnight = (day: number) =>
+      sql`((${now.toISOString()}::timestamptz at time zone 'Africa/Cairo')::date + ${day}::int)::timestamp at time zone 'Africa/Cairo'`;
+
+    const isToday = days.includes('today')
+      ? lt(slots.startsAt, midnight(1))
+      : undefined;
+    const isTomorrow = days.includes('tomorrow')
+      ? and(gte(slots.startsAt, midnight(1)), lt(slots.startsAt, midnight(2)))
+      : undefined;
+
+    // A cancelled appointment makes the slot free again.
+    const booking = this.db
+      .select({ id: appointments.id })
+      .from(appointments)
+      .where(
+        and(
+          eq(appointments.doctorId, slots.doctorId),
+          eq(appointments.startsAt, slots.startsAt),
+          ne(appointments.status, 'cancelled'),
+        ),
+      );
+
+    return exists(
+      this.db
+        .select({ id: slots.id })
+        .from(slots)
+        .where(
+          and(
+            eq(slots.doctorId, doctorClinics.doctorId),
+            eq(slots.clinicId, doctorClinics.clinicId),
+            gt(slots.startsAt, now),
+            or(isToday, isTomorrow),
+            notExists(booking),
+          ),
+        ),
+    );
   }
 
   private activeClinicListings() {
@@ -438,6 +587,11 @@ export class CatalogService {
       .limit(1);
     return visit;
   }
+}
+
+/** Checking no box, or every box, means "show all", so there is nothing to filter. */
+function someChecked(chosen: string[], options: readonly string[]): boolean {
+  return chosen.length > 0 && chosen.length < options.length;
 }
 
 /** In SQL, % and _ mean "anything". This makes them normal characters. */

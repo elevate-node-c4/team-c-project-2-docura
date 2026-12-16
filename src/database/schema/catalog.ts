@@ -9,10 +9,12 @@ import {
   primaryKey,
   smallint,
   text,
+  unique,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { users } from './auth';
 import { createdAt, timestamptz } from './column-types';
+import { doctorTitleEnum, genderEnum, placeTypeEnum } from './enums';
 
 export const specialties = pgTable(
   'specialties',
@@ -38,6 +40,9 @@ export const doctors = pgTable(
       .references(() => specialties.id),
     name: text('name').notNull(),
     photoUrl: text('photo_url'),
+    // Optional: a doctor without a gender or title is hidden only while that filter is used.
+    gender: genderEnum('gender'),
+    title: doctorTitleEnum('title'),
     verifiedAt: timestamptz('verified_at'),
     active: boolean('active').notNull().default(true),
     ratingHundredths: smallint('rating_hundredths').notNull().default(0),
@@ -54,9 +59,29 @@ export const doctors = pgTable(
   ],
 );
 
+export const governorates = pgTable('governorates', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull().unique(),
+});
+
+export const cities = pgTable(
+  'cities',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    governorateId: uuid('governorate_id')
+      .notNull()
+      .references(() => governorates.id),
+    name: text('name').notNull(),
+  },
+  (t) => [unique('cities_name_per_governorate').on(t.governorateId, t.name)],
+);
+
 export const clinics = pgTable('clinics', {
   id: uuid('id').primaryKey().defaultRandom(),
   name: text('name').notNull(),
+  // Optional, like the doctor's gender and title. The city gives us the governorate.
+  placeType: placeTypeEnum('place_type'),
+  cityId: uuid('city_id').references(() => cities.id),
   active: boolean('active').notNull().default(true),
 });
 
@@ -76,6 +101,28 @@ export const doctorClinics = pgTable(
   (t) => [
     primaryKey({ columns: [t.doctorId, t.clinicId] }),
     check('doctor_clinics_nonnegative_fee', sql`${t.feePiastres} >= 0`),
+  ],
+);
+
+// One time a patient can book with one doctor at one clinic.
+// It is taken when an appointment at that time exists and is not cancelled.
+export const slots = pgTable(
+  'slots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    doctorId: uuid('doctor_id').notNull(),
+    clinicId: uuid('clinic_id').notNull(),
+    startsAt: timestamptz('starts_at').notNull(),
+    endsAt: timestamptz('ends_at').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      name: 'slots_doctor_clinic_fk',
+      columns: [t.doctorId, t.clinicId],
+      foreignColumns: [doctorClinics.doctorId, doctorClinics.clinicId],
+    }),
+    unique('slots_one_per_time').on(t.doctorId, t.clinicId, t.startsAt),
+    check('slots_end_after_start', sql`${t.endsAt} > ${t.startsAt}`),
   ],
 );
 
@@ -137,6 +184,8 @@ export const appointments = pgTable(
       t.status,
       t.startsAt,
     ),
+    // Used to check if a slot is already booked.
+    index('appointments_doctor_time').on(t.doctorId, t.startsAt),
   ],
 );
 

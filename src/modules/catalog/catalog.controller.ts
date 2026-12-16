@@ -53,6 +53,16 @@ export class CatalogController {
     return this.catalog.categories(query.limit, query.offset);
   }
 
+  @Get('governorates')
+  governorates() {
+    return this.catalog.governorates();
+  }
+
+  @Get('governorates/:id/cities')
+  cities(@Param('id', ParseUUIDPipe) governorateId: string) {
+    return this.catalog.cities(governorateId);
+  }
+
   @Get('top-doctors')
   @Header('Cache-Control', 'no-store')
   doctors(

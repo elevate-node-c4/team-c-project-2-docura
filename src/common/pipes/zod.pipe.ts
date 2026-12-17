@@ -17,7 +17,8 @@ export interface ValidationError {
 export class ZodValidationPipe<TSchema extends z.ZodType>
   implements PipeTransform<unknown, z.output<TSchema>>
 {
-  constructor(private readonly schema: TSchema) {}
+  // Not private: the Swagger page reads it (src/swagger.ts).
+  constructor(readonly schema: TSchema) {}
 
   transform(value: unknown): z.output<TSchema> {
     const result = this.schema.safeParse(value);

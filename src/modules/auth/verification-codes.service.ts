@@ -21,7 +21,6 @@ export type CodeCheck =
 
 export type CodeFailure = Exclude<CodeCheck, { ok: true }>;
 
-
 @Injectable()
 export class VerificationCodesService {
   private readonly secret: string;
@@ -48,7 +47,6 @@ export class VerificationCodesService {
     });
     return { codeId: saved.id, code, expiresAt: saved.expiresAt };
   }
-
 
   async consume(
     tx: Transaction,
@@ -87,6 +85,14 @@ export class VerificationCodesService {
 
   isLive(codeId: string): Promise<boolean> {
     return this.codes.isLive(codeId);
+  }
+
+  async invalidateLive(
+    tx: Transaction,
+    userId: string,
+    purpose: CodePurpose,
+  ): Promise<void> {
+    await this.codes.invalidateLive(tx, userId, purpose);
   }
 
   private hash(userId: string, purpose: CodePurpose, code: string): string {

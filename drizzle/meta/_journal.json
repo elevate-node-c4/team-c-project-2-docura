@@ -29,6 +29,20 @@
       "when": 1797433013120,
       "tag": "0003_sprint2_catalog_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797441185285,
+      "tag": "0004_password_reset",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797444696506,
+      "tag": "0005_sprint2_doctor_filters",
+      "breakpoints": true
     }
   ]
 }

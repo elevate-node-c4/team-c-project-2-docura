@@ -9,10 +9,18 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import { ZodValidationPipe } from '../../common/pipes/zod.pipe';
-import { Public, type AuthUser } from './auth.guards';
+import { Public, SignedIn, type AuthUser } from './auth.guards';
 import { GUEST_TOKEN_HEADER } from './guest-sessions.service';
 import { AuthService } from './auth.service';
 import { SessionsService } from './sessions.service';
+import {
+  type ForgotPasswordDto,
+  forgotPasswordSchema,
+  type ResetPasswordDto,
+  resetPasswordSchema,
+  type VerifyResetOtpDto,
+  verifyResetOtpSchema,
+} from './dto/password-reset.dto';
 import {
   type RegisterDto,
   registerSchema,
@@ -51,12 +59,11 @@ export class AuthController {
   @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  refresh(
-    @Body(new ZodValidationPipe(refreshSchema)) dto: RefreshDto,
-  ) {
+  refresh(@Body(new ZodValidationPipe(refreshSchema)) dto: RefreshDto) {
     return this.sessions.refresh(dto.refreshToken);
   }
 
+  @SignedIn()
   @Post('sign-out')
   @HttpCode(HttpStatus.OK)
   async signOut(@Req() request: AuthenticatedRequest) {
@@ -68,12 +75,11 @@ export class AuthController {
     };
   }
 
+  @SignedIn()
   @Post('sign-out-all')
   @HttpCode(HttpStatus.OK)
   async signOutAll(@Req() request: AuthenticatedRequest) {
-    const sessionsEnded = await this.sessions.signOutAll(
-      request.user.userId,
-    );
+    const sessionsEnded = await this.sessions.signOutAll(request.user.userId);
 
     return {
       code: 'SIGNED_OUT_ALL',
@@ -106,5 +112,41 @@ export class AuthController {
     dto: ResendVerificationCodeDto,
   ) {
     return this.auth.resendVerificationCode(dto);
+  }
+
+  @Public()
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  forgotPassword(
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
+  ) {
+    return this.auth.forgotPassword(dto);
+  }
+
+  @Public()
+  @Post('resend-reset-code')
+  @HttpCode(HttpStatus.OK)
+  resendResetCode(
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
+  ) {
+    return this.auth.resendResetCode(dto);
+  }
+
+  @Public()
+  @Post('verify-reset-otp')
+  @HttpCode(HttpStatus.OK)
+  verifyResetOtp(
+    @Body(new ZodValidationPipe(verifyResetOtpSchema)) dto: VerifyResetOtpDto,
+  ) {
+    return this.auth.verifyResetOtp(dto);
+  }
+
+  @Public()
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  resetPassword(
+    @Body(new ZodValidationPipe(resetPasswordSchema)) dto: ResetPasswordDto,
+  ) {
+    return this.auth.resetPassword(dto);
   }
 }

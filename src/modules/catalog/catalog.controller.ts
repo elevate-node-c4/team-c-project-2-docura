@@ -17,6 +17,10 @@ import { AuthErrors } from '../auth/auth.errors';
 import { type AuthRequest, GuestAllowed } from '../auth/auth.guards';
 import { GuestHistoryService } from '../auth/guest-history.service';
 import { CatalogService } from './catalog.service';
+import {
+  type SearchDoctorsDto,
+  searchDoctorsSchema,
+} from './dto/search-doctors.dto';
 
 const pagination = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -49,6 +53,16 @@ export class CatalogController {
     return this.catalog.categories(query.limit, query.offset);
   }
 
+  @Get('governorates')
+  governorates() {
+    return this.catalog.governorates();
+  }
+
+  @Get('governorates/:id/cities')
+  cities(@Param('id', ParseUUIDPipe) governorateId: string) {
+    return this.catalog.cities(governorateId);
+  }
+
   @Get('top-doctors')
   @Header('Cache-Control', 'no-store')
   doctors(
@@ -61,6 +75,13 @@ export class CatalogController {
       query.offset,
       verifiedUserId(request),
     );
+  }
+
+  @Get('doctors')
+  searchDoctors(
+    @Query(new ZodValidationPipe(searchDoctorsSchema)) query: SearchDoctorsDto,
+  ) {
+    return this.catalog.searchDoctors(query);
   }
 
   @Get('articles')

@@ -27,15 +27,21 @@ export interface AuthUser {
 export type AuthRequest = Request & { user?: AuthUser; guest?: GuestIdentity };
 
 const ACCESS_LEVEL = Symbol('access-level');
-type AccessLevel = 'public' | 'guest';
+type AccessLevel = 'public' | 'guest' | 'signed-in';
 const accessTokenClaims = z.object({
   sub: z.uuid(),
   sid: z.uuid(),
   emailVerified: z.boolean(),
 });
 
+/**
+ * Access levels, lowest to highest (§10.A.5). A route with no decorator needs a
+ * verified patient (deny by default).
+ */
 export const Public = () => SetMetadata(ACCESS_LEVEL, 'public');
 export const GuestAllowed = () => SetMetadata(ACCESS_LEVEL, 'guest');
+/** Any signed-in user, verified or not, e.g. signing out. Guests are refused. */
+export const SignedIn = () => SetMetadata(ACCESS_LEVEL, 'signed-in');
 
 @Injectable()
 export class AccessTokenGuard implements CanActivate {
@@ -102,6 +108,8 @@ export class RouteAccessGuard implements CanActivate {
       context.getClass(),
     ]);
     if (level === 'public') return true;
+    // Throws 401 without a valid access token for a live session.
+    if (level === 'signed-in') return this.accessToken.canActivate(context);
 
     const request = context.switchToHttp().getRequest<AuthRequest>();
     if (request.headers.authorization)

@@ -1,9 +1,15 @@
-
-import { Module } from '@nestjs/common';
+import {
+  type MiddlewareConsumer,
+  Module,
+  type NestModule,
+} from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_FILTER } from '@nestjs/core';
 import { AppController } from './app.controller';
-import { AppService } from './app.service';
+import { AllExceptionsFilter } from './common/errors/all-exceptions.filter';
+import { CorrelationIdMiddleware } from './common/events/correlation-id';
 import { EventsModule } from './common/events/event-bus';
+import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
@@ -12,7 +18,11 @@ import { RedisModule } from './redis/redis.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true, envFilePath: 'config/.env.dev' }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: 'config/.env.dev',
+      validate: validateEnv,
+    }),
     DatabaseModule,
     RedisModule,
     EventsModule,
@@ -21,6 +31,10 @@ import { RedisModule } from './redis/redis.module';
     FavoritesModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    consumer.apply(CorrelationIdMiddleware).forRoutes('{*path}');
+  }
+}

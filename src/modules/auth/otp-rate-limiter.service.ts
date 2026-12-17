@@ -11,13 +11,11 @@ export const OTP_LIMITS = {
 
 const HOUR = 60 * 60;
 
-
 @Injectable()
 export class OtpRateLimiter {
   private readonly logger = new Logger(OtpRateLimiter.name);
 
   constructor(@Inject(REDIS) private readonly redis: RedisClient) {}
-
 
   async reserve(
     purpose: CodePurpose,

@@ -1,13 +1,7 @@
-
-import {
-  type MiddlewareConsumer,
-  Module,
-  type NestModule,
-} from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
-import { CorrelationIdMiddleware } from '../../common/events/correlation-id';
 import { MailModule } from '../../mail/mail.module';
 import { AuthController } from './auth.controller';
 import {
@@ -23,6 +17,7 @@ import { GuestPromotionService } from './guest-promotion.service';
 import { GuestSessionsService } from './guest-sessions.service';
 import { LoginRateLimiter } from './login-rate-limiter.service';
 import { OtpRateLimiter } from './otp-rate-limiter.service';
+import { PasswordResetAuthorizationsRepository } from './repositories/password-reset-authorizations.repository';
 import { SessionsRepository } from './repositories/sessions.repository';
 import { UsersRepository } from './repositories/users.repository';
 import { VerificationCodesRepository } from './repositories/verification-codes.repository';
@@ -45,6 +40,7 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
     AuthService,
     UsersRepository,
     VerificationCodesRepository,
+    PasswordResetAuthorizationsRepository,
     SessionsRepository,
     VerificationCodesService,
     OtpRateLimiter,
@@ -72,10 +68,4 @@ import { VerificationEmailConsumer } from './verification-email.consumer';
     SessionsService,
   ],
 })
-export class AuthModule implements NestModule {
-  configure(consumer: MiddlewareConsumer): void {
-    consumer
-      .apply(CorrelationIdMiddleware)
-      .forRoutes(AuthController, GuestController);
-  }
-}
+export class AuthModule {}

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import * as bcrypt from 'bcrypt';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { AppException } from '../../common/errors/app.exception';
 import { createEvent, EventBus } from '../../common/events/event-bus';
 import { maskEmail } from '../../common/utils/mask-email';
@@ -13,9 +14,15 @@ import type {
   SignInDto,
   VerifyEmailDto,
 } from './dto/registration.dto';
+import type {
+  ForgotPasswordDto,
+  ResetPasswordDto,
+  VerifyResetOtpDto,
+} from './dto/password-reset.dto';
 import { GuestPromotionService } from './guest-promotion.service';
 import { OTP_LIMITS, OtpRateLimiter } from './otp-rate-limiter.service';
 import { LoginRateLimiter } from './login-rate-limiter.service';
+import { PasswordResetAuthorizationsRepository } from './repositories/password-reset-authorizations.repository';
 import { UsersRepository } from './repositories/users.repository';
 import { type AuthTokens, SessionsService } from './sessions.service';
 import {
@@ -25,10 +32,23 @@ import {
   VerificationCodesService,
 } from './verification-codes.service';
 
-const PURPOSE = 'email_verification';
+const EMAIL_VERIFICATION = 'email_verification';
+const PASSWORD_RESET = 'password_reset';
 const BCRYPT_ROUNDS = 12;
 
-// Used for unknown emails to keep password-check timing comparable.
+
+export const RESET_MIN_RESPONSE_MS = 300;
+
+async function atLeast<T>(ms: number, work: () => Promise<T>): Promise<T> {
+  const started = Date.now();
+  try {
+    return await work();
+  } finally {
+    const left = ms - (Date.now() - started);
+    if (left > 0) await sleep(left);
+  }
+}
+
 const DUMMY_PASSWORD_HASH = bcrypt.hashSync(
   'docura-invalid-login-placeholder',
   BCRYPT_ROUNDS,
@@ -43,6 +63,7 @@ export class AuthService {
     private readonly limiter: OtpRateLimiter,
     private readonly loginLimiter: LoginRateLimiter,
     private readonly sessions: SessionsService,
+    private readonly resetAuthorizations: PasswordResetAuthorizationsRepository,
     private readonly events: EventBus,
     private readonly guestPromotion: GuestPromotionService,
   ) {}
@@ -64,7 +85,6 @@ export class AuthService {
       throw AuthErrors.invalidCredentials();
     }
 
-    // A correct password resets the consecutive-failure counter.
     await this.loginLimiter.reset(email);
 
     if (!user.emailVerifiedAt) {
@@ -97,7 +117,7 @@ export class AuthService {
     const existing = await this.users.findByEmail(dto.email);
     if (existing?.emailVerifiedAt) throw AuthErrors.emailAlreadyRegistered();
 
-    await this.limiter.reserve(PURPOSE, dto.email, 'first');
+    await this.limiter.reserve(EMAIL_VERIFICATION, dto.email, 'first');
     const passwordHash = await bcrypt.hash(dto.password, BCRYPT_ROUNDS);
 
     const result = await this.db.transaction(async (tx) => {
@@ -111,7 +131,7 @@ export class AuthService {
       if (!user) return null;
       if (!user.isNew) await this.sessions.endAll(tx, user.id);
 
-      const issued = await this.codes.issue(tx, user.id, PURPOSE);
+      const issued = await this.codes.issue(tx, user.id, EMAIL_VERIFICATION);
       const tokens = await this.sessions.start(tx, {
         id: user.id,
         emailVerified: false,
@@ -126,17 +146,20 @@ export class AuthService {
         createEvent(AuthEventNames.userRegistered, { userId: user.id }),
       );
     }
-    this.publishCodeIssued(user, issued);
+    this.publishCodeIssued(user, issued, EMAIL_VERIFICATION);
     return tokens;
   }
 
   async resendVerificationCode({ email }: ResendVerificationCodeDto) {
-    await this.limiter.reserve(PURPOSE, email, 'resend');
+    await this.limiter.reserve(EMAIL_VERIFICATION, email, 'resend');
 
     const issued = await this.db.transaction(async (tx) => {
       const user = await this.users.findByEmailForUpdate(tx, email);
       if (!user || user.emailVerifiedAt) return null;
-      return { user, code: await this.codes.issue(tx, user.id, PURPOSE) };
+      return {
+        user,
+        code: await this.codes.issue(tx, user.id, EMAIL_VERIFICATION),
+      };
     });
 
     if (!issued) {
@@ -145,7 +168,7 @@ export class AuthService {
         new Date(Date.now() + CODE_TTL_SECONDS * 1000),
       );
     }
-    this.publishCodeIssued(issued.user, issued.code);
+    this.publishCodeIssued(issued.user, issued.code, EMAIL_VERIFICATION);
     return this.codeSentResponse(issued.user.email, issued.code.expiresAt);
   }
 
@@ -155,7 +178,12 @@ export class AuthService {
     if (user.emailVerifiedAt) throw AuthErrors.emailAlreadyVerified();
 
     const outcome = await this.db.transaction(async (tx) => {
-      const check = await this.codes.consume(tx, user.id, PURPOSE, code);
+      const check = await this.codes.consume(
+        tx,
+        user.id,
+        EMAIL_VERIFICATION,
+        code,
+      );
       if (!check.ok) return check;
 
       const verified = await this.users.markEmailVerified(tx, user.id);
@@ -189,15 +217,152 @@ export class AuthService {
     };
   }
 
+  forgotPassword({ email }: ForgotPasswordDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () =>
+      this.sendResetCode(email, 'first'),
+    );
+  }
+
+  resendResetCode({ email }: ForgotPasswordDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () =>
+      this.sendResetCode(email, 'resend'),
+    );
+  }
+
+
+  private async sendResetCode(email: string, kind: 'first' | 'resend') {
+    await this.limiter.reserve(PASSWORD_RESET, email, kind);
+
+    const issued = await this.db.transaction(async (tx) => {
+      const user = await this.users.findByEmailForUpdate(tx, email);
+      if (!user) return null;
+      return {
+        user,
+        code: await this.codes.issue(tx, user.id, PASSWORD_RESET),
+      };
+    });
+
+    if (issued) {
+      this.publishCodeIssued(issued.user, issued.code, PASSWORD_RESET);
+      return this.resetCodeSentResponse(
+        issued.user.email,
+        issued.code.expiresAt,
+      );
+    }
+    return this.resetCodeSentResponse(
+      email,
+      new Date(Date.now() + CODE_TTL_SECONDS * 1000),
+    );
+  }
+
+  verifyResetOtp(dto: VerifyResetOtpDto) {
+    return atLeast(RESET_MIN_RESPONSE_MS, () => this.checkResetCode(dto));
+  }
+
+  private async checkResetCode({ email, code }: VerifyResetOtpDto) {
+    const user = await this.users.findByEmail(email);
+    if (!user) throw AuthErrors.resetCodeInvalid();
+
+    const outcome = await this.db.transaction(async (tx) => {
+      const locked = await this.users.findAuthByIdForUpdate(tx, user.id);
+      if (!locked)
+        return { ok: false as const, reason: 'NO_ACTIVE_CODE' as const };
+
+      const check = await this.codes.consume(
+        tx,
+        locked.id,
+        PASSWORD_RESET,
+        code,
+      );
+      if (!check.ok) return check;
+
+      const reset = await this.resetAuthorizations.create(tx, locked.id);
+      return { ok: true as const, reset };
+    });
+    if (!outcome.ok) throw AuthErrors.resetCodeInvalid();
+
+    return {
+      code: 'RESET_CODE_VERIFIED',
+      message: 'Code verified. You can now set a new password.',
+      data: {
+        resetToken: outcome.reset.token,
+        resetTokenExpiresAt: outcome.reset.expiresAt.toISOString(),
+      },
+    };
+  }
+
+  async resetPassword(dto: ResetPasswordDto) {
+    const result = await this.db.transaction(async (tx) => {
+      const authorization = await this.resetAuthorizations.findActiveForUpdate(
+        tx,
+        dto.resetToken,
+      );
+      if (!authorization)
+        return { ok: false as const, reason: 'INVALID_TOKEN' as const };
+
+      const user = await this.users.findAuthByIdForUpdate(
+        tx,
+        authorization.userId,
+      );
+      if (!user)
+        return { ok: false as const, reason: 'INVALID_TOKEN' as const };
+
+      const samePassword = await bcrypt.compare(
+        dto.newPassword,
+        user.passwordHash,
+      );
+      if (samePassword) {
+        return { ok: false as const, reason: 'SAME_PASSWORD' as const };
+      }
+
+      const passwordHash = await bcrypt.hash(dto.newPassword, BCRYPT_ROUNDS);
+      await this.users.updatePasswordHash(tx, user.id, passwordHash);
+      await this.sessions.endAll(tx, user.id);
+      await this.resetAuthorizations.consume(tx, authorization.id);
+      await this.resetAuthorizations.invalidateAllForUser(tx, user.id);
+      await this.codes.invalidateLive(tx, user.id, PASSWORD_RESET);
+
+      return {
+        ok: true as const,
+        user,
+      };
+    });
+
+    if (!result.ok) {
+      if (result.reason === 'SAME_PASSWORD')
+        throw AuthErrors.passwordSameAsCurrent();
+      throw AuthErrors.resetTokenInvalid();
+    }
+
+
+    await this.loginLimiter.reset(result.user.email).catch(() => undefined);
+
+    this.events.publish(
+      createEvent(AuthEventNames.passwordChanged, {
+        userId: result.user.id,
+        email: result.user.email,
+        name: result.user.name,
+        changedAt: new Date().toISOString(),
+      }),
+    );
+
+    return {
+      code: 'PASSWORD_RESET_SUCCESS',
+      message:
+        'Your password has been reset. Please sign in with your new password.',
+    };
+  }
+
   private publishCodeIssued(
     user: { id: string; name: string; email: string },
     issued: IssuedCode,
+    purpose: 'email_verification' | 'password_reset',
   ): void {
     this.events.publish(
       createEvent(AuthEventNames.verificationCodeIssued, {
         userId: user.id,
         codeId: issued.codeId,
-        purpose: PURPOSE,
+        purpose,
         email: user.email,
         name: user.name,
         code: issued.code,
@@ -211,6 +376,20 @@ export class AuthService {
     return {
       code: 'VERIFICATION_CODE_SENT',
       message: `Please enter the 4 digit code sent to ${maskedEmail}`,
+      data: {
+        email: maskedEmail,
+        codeExpiresAt: expiresAt.toISOString(),
+        codeExpiresInSeconds: CODE_TTL_SECONDS,
+        resendAvailableInSeconds: OTP_LIMITS.COOLDOWN_SECONDS,
+      },
+    };
+  }
+
+  private resetCodeSentResponse(email: string, expiresAt: Date) {
+    const maskedEmail = maskEmail(email);
+    return {
+      code: 'PASSWORD_RESET_CODE_SENT',
+      message: `If an account exists for ${maskedEmail}, a 4 digit code has been sent.`,
       data: {
         email: maskedEmail,
         codeExpiresAt: expiresAt.toISOString(),

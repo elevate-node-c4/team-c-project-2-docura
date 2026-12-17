@@ -1,11 +1,8 @@
-
 import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/errors/app.exception';
 
 const wait = (seconds: number): string =>
-  seconds > 60
-    ? `${Math.ceil(seconds / 60)} minute(s)`
-    : `${seconds} seconds`;
+  seconds > 60 ? `${Math.ceil(seconds / 60)} minute(s)` : `${seconds} seconds`;
 
 const NEW_CODE = { requestNewCode: true };
 
@@ -77,6 +74,31 @@ export const AuthErrors = {
       'CODE_INVALID',
       'This code is no longer valid. Please request a new code.',
       { field: 'code', details: NEW_CODE },
+    ),
+
+  /** One answer for every reset-code failure, so it can't reveal a registered email. */
+  resetCodeInvalid: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RESET_CODE_INVALID',
+      'This code is incorrect or has expired. Check it or request a new code.',
+      { field: 'code' },
+    ),
+
+  resetTokenInvalid: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'RESET_TOKEN_INVALID',
+      'This password reset link is no longer valid. Please request a new code.',
+      { field: 'resetToken' },
+    ),
+
+  passwordSameAsCurrent: () =>
+    new AppException(
+      HttpStatus.BAD_REQUEST,
+      'PASSWORD_SAME_AS_CURRENT',
+      'New password must be different from your current password.',
+      { field: 'newPassword' },
     ),
 
   resendTooSoon: (seconds: number) =>

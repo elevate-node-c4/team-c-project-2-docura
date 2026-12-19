@@ -267,3 +267,21 @@ For the filters, add 60 sample doctors and then their genders, titles, cities an
 npx ts-node src/database/seed.doctors.ts
 npx ts-node src/database/seed.filters.ts
 ```
+
+## Sprint 3 doctor profile and slot holds (BOOK-1 and BOOK-2)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/doctors/:doctorId` | Public profile, metrics, reviews and active clinic fees. Verified patients also receive their favorite and notification state. |
+| `GET /api/doctors/:doctorId/clinics/:clinicId/availability?date=YYYY-MM-DD` | Selected clinic fee, booking window and slots grouped into morning, afternoon and night in Cairo time. Today is the default date. Past, held and booked slots are disabled. |
+| `POST /api/booking/holds` | Verified patients send `slotId` and `expectedFeePiastres` from availability. Returns the hold ID, expiry and locked fee. A retry by the owner returns the existing hold for the same slot. |
+| `GET /api/booking/holds/:holdId` | Read an active hold in the caller's own checkout. |
+| `DELETE /api/booking/holds/:holdId` | Release the caller's hold when leaving checkout. Returns `204`. |
+
+BOOK-1 uses the existing `slots` table as the dated schedule for each doctor and clinic. The booking window includes today and the next 29 Cairo dates. Availability reads PostgreSQL on every request so bookings and holds show up immediately, including in the catalog's Today and Tomorrow filters. Static profile content and reviews use the catalog cache. Use the existing filter seed to populate upcoming development slots.
+
+Guests can save `doctorId`, `clinicId` and `startsAt` with `PUT /api/auth/guest/booking-intent`. Continue from the returned `bookingResume` after verification or `POST /api/auth/guest/claim`. Reload the clinic date to resolve the slot ID and current availability before reserving.
+
+The database locks the doctor row before checking availability or creating a hold. An active hold or overlapping appointment blocks the time across clinics. Holds last 10 minutes, with expiry applied at read time and a multi-instance-safe sweep for cleanup. A fee change before hold creation returns `SLOT_PRICE_CHANGED`. The stored price remains fixed once a hold is created.
+
+BOOK-4 can import `BookingModule` and use `SlotHoldsService`. Recheck the hold with `lockForCheckout(tx, userId, holdId)`, use its stored fee, and in the final booking transaction call `consumeForCheckout(tx, userId, holdId)` alongside the appointment insert. Use short database transactions around each database operation and the payment provider's idempotency and reconciliation flow for calls outside the transaction. Call `extendForThreeDS(userId, holdId)` only when the provider requires a challenge. It extends the hold by five minutes once. Appointment writers in BOOK-4 and BOOK-7 should acquire the same doctor row lock before changing slot occupancy.

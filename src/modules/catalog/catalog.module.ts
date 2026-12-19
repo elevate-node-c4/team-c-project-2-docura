@@ -8,5 +8,6 @@ import { CatalogService } from './catalog.service';
   imports: [AuthModule],
   controllers: [CatalogController],
   providers: [CatalogCache, CatalogService],
+  exports: [CatalogCache],
 })
 export class CatalogModule {}

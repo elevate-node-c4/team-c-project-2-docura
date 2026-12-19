@@ -15,7 +15,6 @@ import {
   lt,
   lte,
   min,
-  ne,
   notExists,
   or,
   sql,
@@ -38,6 +37,8 @@ import {
   specialties,
   users,
 } from '../../database/schema';
+import { cairoDay, cairoMidnight, offsetDay } from '../booking/cairo-time';
+import { activeHolds, bookedSlots } from '../booking/slot-availability';
 import { CatalogCache } from './catalog-cache.service';
 import { CatalogErrors } from './catalog.errors';
 import { HIGHEST_PRICE, type SearchDoctorsDto } from './dto/search-doctors.dto';
@@ -425,9 +426,8 @@ export class CatalogService {
   private hasFreeSlot(days: SearchDoctorsDto['availability']) {
     const now = new Date();
 
-    // Midnight in Egypt: 1 is the start of tomorrow, 2 is the start of the day after.
-    const midnight = (day: number) =>
-      sql`((${now.toISOString()}::timestamptz at time zone 'Africa/Cairo')::date + ${day}::int)::timestamp at time zone 'Africa/Cairo'`;
+    const today = cairoDay(now);
+    const midnight = (day: number) => cairoMidnight(offsetDay(today, day));
 
     const isToday = days.includes('today')
       ? lt(slots.startsAt, midnight(1))
@@ -435,18 +435,6 @@ export class CatalogService {
     const isTomorrow = days.includes('tomorrow')
       ? and(gte(slots.startsAt, midnight(1)), lt(slots.startsAt, midnight(2)))
       : undefined;
-
-    // A cancelled appointment makes the slot free again.
-    const booking = this.db
-      .select({ id: appointments.id })
-      .from(appointments)
-      .where(
-        and(
-          eq(appointments.doctorId, slots.doctorId),
-          eq(appointments.startsAt, slots.startsAt),
-          ne(appointments.status, 'cancelled'),
-        ),
-      );
 
     return exists(
       this.db
@@ -458,7 +446,8 @@ export class CatalogService {
             eq(slots.clinicId, doctorClinics.clinicId),
             gt(slots.startsAt, now),
             or(isToday, isTomorrow),
-            notExists(booking),
+            notExists(bookedSlots(this.db)),
+            notExists(activeHolds(this.db)),
           ),
         ),
     );

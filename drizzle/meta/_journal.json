@@ -43,6 +43,13 @@
       "when": 1797444696506,
       "tag": "0005_sprint2_doctor_filters",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797705868503,
+      "tag": "0006_sprint3_booking_slots_and_holds",
+      "breakpoints": true
     }
   ]
 }

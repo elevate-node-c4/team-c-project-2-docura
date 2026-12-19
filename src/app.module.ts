@@ -12,6 +12,7 @@ import { EventsModule } from './common/events/event-bus';
 import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BookingModule } from './modules/booking/booking.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { FavoritesModule } from './modules/catalog/favorites/favorites.module';
 import { RedisModule } from './redis/redis.module';
@@ -29,6 +30,7 @@ import { RedisModule } from './redis/redis.module';
     AuthModule,
     CatalogModule,
     FavoritesModule,
+    BookingModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],

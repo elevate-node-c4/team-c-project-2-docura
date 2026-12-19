@@ -44,7 +44,7 @@ export class CatalogCache implements OnModuleInit {
   }
 
   async read<T>(
-    section: 'home' | 'suggestions',
+    section: 'home' | 'suggestions' | 'doctor-profile',
     query: string,
     load: () => Promise<T>,
   ): Promise<T> {

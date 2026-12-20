@@ -71,4 +71,37 @@ describe('validateEnv', () => {
       }),
     ).toThrow(/JWT_ACCESS_SECRET should be at least 32/);
   });
+
+  it('starts without a Stripe key, and accepts a test key', () => {
+    expect(() => validateEnv(valid)).not.toThrow();
+    expect(() =>
+      validateEnv({ ...valid, STRIPE_SECRET_KEY: '' }),
+    ).not.toThrow();
+    const env = validateEnv({ ...valid, STRIPE_SECRET_KEY: 'sk_test_abc123' });
+    expect(env.STRIPE_SECRET_KEY).toBe('sk_test_abc123');
+  });
+
+  it('refuses something that is not a Stripe secret key, without printing it', () => {
+    expect(() =>
+      validateEnv({ ...valid, STRIPE_SECRET_KEY: 'pk_test_publishable' }),
+    ).toThrow(/STRIPE_SECRET_KEY: must be a Stripe secret key/);
+    try {
+      validateEnv({ ...valid, STRIPE_SECRET_KEY: 'pk_test_publishable' });
+    } catch (error) {
+      expect(String(error)).not.toContain('pk_test_publishable');
+    }
+  });
+
+  it('refuses a live Stripe key outside production', () => {
+    expect(() =>
+      validateEnv({ ...valid, STRIPE_SECRET_KEY: 'sk_live_abc123' }),
+    ).toThrow(/must be a test key/);
+    expect(() =>
+      validateEnv({
+        ...valid,
+        NODE_ENV: 'production',
+        STRIPE_SECRET_KEY: 'sk_live_abc123',
+      }),
+    ).not.toThrow();
+  });
 });

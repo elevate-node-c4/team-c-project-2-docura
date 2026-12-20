@@ -3,3 +3,4 @@ export * from './auth';
 export * from './guest';
 export * from './catalog';
 export * from './booking';
+export * from './payment';

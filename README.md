@@ -32,6 +32,7 @@ Redis when Ubuntu goes idle.
    | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` | `smtp.gmail.com` / `465` / `true` | |
    | `SMTP_USER` / `SMTP_PASS` | your address / an app password | Optional for a local mail catcher |
    | `MAIL_FROM` | `DOCURA <you@example.com>` | |
+   | `STRIPE_SECRET_KEY` | `sk_test_...` | Optional. Without it the app starts and card requests answer `503` (see BOOK-3) |
 
    Generate a secret with:
 
@@ -285,3 +286,37 @@ Guests can save `doctorId`, `clinicId` and `startsAt` with `PUT /api/auth/guest/
 The database locks the doctor row before checking availability or creating a hold. An active hold or overlapping appointment blocks the time across clinics. Holds last 10 minutes, with expiry applied at read time and a multi-instance-safe sweep for cleanup. A fee change before hold creation returns `SLOT_PRICE_CHANGED`. The stored price remains fixed once a hold is created.
 
 BOOK-4 can import `BookingModule` and use `SlotHoldsService`. Recheck the hold with `lockForCheckout(tx, userId, holdId)`, use its stored fee, and in the final booking transaction call `consumeForCheckout(tx, userId, holdId)` alongside the appointment insert. Use short database transactions around each database operation and the payment provider's idempotency and reconciliation flow for calls outside the transaction. Call `extendForThreeDS(userId, holdId)` only when the provider requires a challenge. It extends the hold by five minutes once. Appointment writers in BOOK-4 and BOOK-7 should acquire the same doctor row lock before changing slot occupancy.
+
+## Sprint 3 saved payment cards (BOOK-3)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/payment/cards` | The caller's saved cards, newest first, and `selectedCardId`: the newest card that has not expired. Expired cards are listed with `expired: true` and are never selected. |
+| `POST /api/payment/cards` | Add New Card with Save Card ticked. Body: `paymentMethodId` (the Stripe id the app got, `pm_...`) and `holderName`. Returns the card. Sending the same card again returns the saved one. |
+| `PATCH /api/payment/cards/:cardId` | Change `holderName`, `expiry` (`MM/YY`) or both. Nothing else can be changed. |
+| `DELETE /api/payment/cards/:cardId` | Remove a card. Returns `204`. The row stays (with `deleted_at`) so past payments keep their card details. |
+| `GET /api/payment/holds/:holdId/summary` | Booking Price and Total for the Payment Method screen, from the fee locked on the hold (BOOK-2), in piasters and as `"200.00"`. |
+
+All of them need a verified patient. Another user's card answers `404 CARD_NOT_FOUND`. Responses have `Cache-Control: no-store`. Successful answers use the `{ code, message, data }` shape, like sign-in: `CARDS_LISTED`, `CARD_SAVED` (`201`), `CARD_UPDATED` and `PRICE_SUMMARY`.
+
+**Card numbers never reach our server.** The app sends the card number, CCV and expiry date to Stripe with the Stripe SDK, and sends only the returned `pm_...` id here. We store the brand, last 4 digits, cardholder name, expiry month and year, and Stripe's id. A body with `cardNumber`, `ccv` or any other extra field is refused with `400`.
+
+When Save Card is not ticked, the app doesn't call `POST /api/payment/cards`; checkout (BOOK-4) can take the `pm_...` id for that one payment.
+
+Each user gets one Stripe customer the first time they save a card (`payment_customers`). BOOK-4 can import `PaymentModule` and call `PaymentMethodsService.cardForPayment(userId, cardId)`: it returns the Stripe card and customer ids, and refuses another user's card (`CARD_NOT_FOUND`) or an expired one (`CARD_EXPIRED`).
+
+| Code | Status | When |
+| --- | --- | --- |
+| `CARD_NOT_FOUND` | 404 | No such card for this user, or it was deleted |
+| `CARD_NOT_ACCEPTED` | 400 | Stripe refused the card (wrong id, declined, or another customer's card) |
+| `CARD_EXPIRED` | 400 | The card's expiry month has passed (Cairo time) |
+| `PAYMENTS_NOT_CONFIGURED` | 503 | `STRIPE_SECRET_KEY` is not set |
+| `PAYMENT_PROVIDER_UNAVAILABLE` | 503 | Stripe could not be reached, or the key is wrong |
+
+### Trying it with Stripe test mode
+
+1. In a Stripe account, turn on **Test mode** and copy the **Secret key** (`sk_test_...`) from Developers → API keys.
+2. Add it to `config/.env.dev` as `STRIPE_SECRET_KEY=sk_test_...` and restart the app. Live keys (`sk_live_...`) are refused outside production.
+3. Use one of Stripe's test card ids as `paymentMethodId`, for example `pm_card_visa` or `pm_card_mastercard`.
+
+The tests never call Stripe: they use `test/support/fake-card-provider.ts`.

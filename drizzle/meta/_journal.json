@@ -50,6 +50,13 @@
       "when": 1797705868503,
       "tag": "0006_sprint3_booking_slots_and_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797797010610,
+      "tag": "0007_sprint3_payment_cards",
+      "breakpoints": true
     }
   ]
 }

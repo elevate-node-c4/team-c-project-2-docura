@@ -313,6 +313,8 @@ Each user gets one Stripe customer the first time they save a card (`payment_cus
 | `PAYMENTS_NOT_CONFIGURED` | 503 | `STRIPE_SECRET_KEY` is not set |
 | `PAYMENT_PROVIDER_UNAVAILABLE` | 503 | Stripe could not be reached, or the key is wrong |
 
+All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentModule` imports it and uses `CardProvider`, never the Stripe client. BOOK-4 can add its payment calls to `src/stripe` in the same way.
+
 ### Trying it with Stripe test mode
 
 1. In a Stripe account, turn on **Test mode** and copy the **Secret key** (`sk_test_...`) from Developers → API keys.

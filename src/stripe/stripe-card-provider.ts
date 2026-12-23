@@ -4,11 +4,9 @@ import {
   type CardChanges,
   CardProvider,
   type ProviderCard,
-} from './card-provider';
-import { PaymentErrors } from './payment.errors';
-
-/** The Stripe client, or null when STRIPE_SECRET_KEY is not set (see payment.module.ts). */
-export const STRIPE = Symbol('STRIPE');
+} from '../modules/payment/card-provider';
+import { PaymentErrors } from '../modules/payment/payment.errors';
+import { STRIPE } from './stripe.constants';
 
 @Injectable()
 export class StripeCardProvider extends CardProvider {

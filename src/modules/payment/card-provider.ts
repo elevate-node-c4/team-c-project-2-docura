@@ -15,7 +15,7 @@ export interface CardChanges {
 
 /**
  * The payment provider, behind a small class so the tests can use a fake one.
- * The real one is StripeCardProvider.
+ * The real one is StripeCardProvider, in src/stripe.
  */
 export abstract class CardProvider {
   /** Creates this user's customer at the provider and returns its id. */

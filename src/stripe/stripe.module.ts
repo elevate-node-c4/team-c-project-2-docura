@@ -2,12 +2,14 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Stripe from 'stripe';
 import { CardProvider } from '../modules/payment/card-provider';
+import { PaymentProvider } from '../modules/payment/payment-provider';
 import { StripeCardProvider } from './stripe-card-provider';
+import { StripePaymentProvider } from './stripe-payment-provider';
 import { STRIPE } from './stripe.constants';
 
 /**
  * Everything that talks to Stripe. Other modules import this one and ask for
- * CardProvider, so they never use the Stripe client themselves.
+ * CardProvider or PaymentProvider, so they never use the Stripe client themselves.
  */
 @Module({
   providers: [
@@ -18,11 +20,13 @@ import { STRIPE } from './stripe.constants';
       inject: [ConfigService],
       useFactory: (config: ConfigService) => {
         const key = config.get<string>('STRIPE_SECRET_KEY');
-        return key ? new Stripe(key) : null;
+        // A patient is waiting: don't let one request take longer than 20 seconds.
+        return key ? new Stripe(key, { timeout: 20_000 }) : null;
       },
     },
     { provide: CardProvider, useClass: StripeCardProvider },
+    { provide: PaymentProvider, useClass: StripePaymentProvider },
   ],
-  exports: [CardProvider],
+  exports: [CardProvider, PaymentProvider],
 })
 export class StripeModule {}

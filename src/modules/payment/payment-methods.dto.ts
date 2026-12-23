@@ -12,16 +12,15 @@ const holderName = z
   .regex(/^[\p{L} .'-]+$/u, 'Enter Full Name')
   .meta({ example: 'Ahmed Mohamed' });
 
-export const addCardSchema = z.strictObject({
-  // The phone app sends the card number, CCV and expiry date to Stripe and gets
-  // back an id like "pm_1QfX...". Only that id comes to our server.
-  paymentMethodId: z
-    .string({ error: 'Enter Card Number' })
-    .trim()
-    .regex(/^pm_\w{1,250}$/, 'Send the Stripe id of the card (starts with pm_)')
-    .meta({ example: 'pm_card_visa' }), // Stripe's test Visa card
-  holderName,
-});
+// The phone app sends the card number, CCV and expiry date to Stripe and gets
+// back an id like "pm_1QfX...". Only that id comes to our server.
+export const paymentMethodId = z
+  .string({ error: 'Enter Card Number' })
+  .trim()
+  .regex(/^pm_\w{1,250}$/, 'Send the Stripe id of the card (starts with pm_)')
+  .meta({ example: 'pm_card_visa' }); // Stripe's test Visa card
+
+export const addCardSchema = z.strictObject({ paymentMethodId, holderName });
 
 // "MM/YY", as on the Add New Card screen.
 const expiry = z

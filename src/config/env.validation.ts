@@ -64,6 +64,15 @@ export const envSchema = z.object({
       }),
     ])
     .optional(),
+  // Optional: only for the webhook. Payments also work without it (see BOOK-4).
+  STRIPE_WEBHOOK_SECRET: z
+    .union([
+      z.literal(''),
+      z.string().regex(/^whsec_\w+$/, {
+        error: 'must be a Stripe webhook signing secret (whsec_...)',
+      }),
+    ])
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

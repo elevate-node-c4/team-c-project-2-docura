@@ -11,6 +11,7 @@ import {
   smallint,
   text,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { users } from './auth';
@@ -54,9 +55,14 @@ export const doctors = pgTable(
     yearsOfExperience: integer('years_of_experience'),
     about: text('about'),
     professionalExperience: text('professional_experience'),
-    subspecialties: text('subspecialties').array().notNull().default(sql`ARRAY[]::text[]`),
-    questionsAndAnswers: jsonb('questions_and_answers').$type<{ question: string; answer: string }[]>()
-      .notNull().default(sql`'[]'::jsonb`),
+    subspecialties: text('subspecialties')
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
+    questionsAndAnswers: jsonb('questions_and_answers')
+      .$type<{ question: string; answer: string }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
   },
   (t) => [
     check('doctors_rating_range', sql`${t.ratingHundredths} between 0 and 500`),
@@ -193,6 +199,10 @@ export const appointments = pgTable(
       t.status,
       t.startsAt,
     ),
+    // The last safety net: a doctor never has two appointments at the same time.
+    uniqueIndex('appointments_one_per_time')
+      .on(t.doctorId, t.startsAt)
+      .where(sql`${t.status} <> 'cancelled'`),
     // Used to check if a slot is already booked.
     index('appointments_doctor_time').on(t.doctorId, t.startsAt),
   ],
@@ -205,6 +215,13 @@ export const notifications = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    // What the Notifications screen shows (Sprint 4). `type` is the event's name.
+    type: text('type'),
+    title: text('title'),
+    body: text('body'),
+    appointmentId: uuid('appointment_id').references(() => appointments.id),
+    // The event it was made from: the same event never makes two notifications.
+    eventId: uuid('event_id').unique(),
     readAt: timestamptz('read_at'),
     createdAt: createdAt(),
   },

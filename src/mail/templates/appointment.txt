@@ -1,0 +1,17 @@
+DOCURA - Doctor appointments, made simple
+
+Hi {{name}},
+
+{{title}}. {{intro}}
+
+  When:      {{when}} (Cairo time)
+  Doctor:    {{doctor}}
+  Specialty: {{specialty}}
+  Clinic:    {{clinic}}
+
+Please arrive 15 minutes before the appointment.
+You can see your appointment in Bookings in the app.
+
+In a medical emergency, don't wait for an appointment: call 123 for an ambulance.
+
+This is an automated message from DOCURA. Please don't reply.

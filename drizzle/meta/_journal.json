@@ -57,6 +57,13 @@
       "when": 1797797010610,
       "tag": "0007_sprint3_payment_cards",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798050092889,
+      "tag": "0008_sprint3_checkout",
+      "breakpoints": true
     }
   ]
 }

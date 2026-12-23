@@ -1,4 +1,10 @@
-import { cairoDay, cairoMidnight, cairoPeriod, offsetDay } from './cairo-time';
+import {
+  cairoDay,
+  cairoMidnight,
+  cairoPeriod,
+  offsetDay,
+  cairoDateAndTime,
+} from './cairo-time';
 
 // Egypt is UTC+2 in winter and UTC+3 in summer.
 
@@ -48,5 +54,15 @@ describe('cairoPeriod', () => {
     ['23:59', 'night'],
   ])('%s is %s', (time, period) => {
     expect(cairoPeriod(new Date(`2026-12-20T${time}:00+02:00`))).toBe(period);
+  });
+});
+
+describe('cairoDateAndTime', () => {
+  it.each([
+    ['2024-07-30T12:00:00Z', 'Tuesday, July 30 at 3:00 PM'], // summer time
+    ['2026-12-20T22:05:00Z', 'Monday, December 21 at 12:05 AM'], // the next day in Cairo
+    ['2026-12-20T10:00:00Z', 'Sunday, December 20 at 12:00 PM'],
+  ])('%s is %s', (time, text) => {
+    expect(cairoDateAndTime(new Date(time))).toBe(text);
   });
 });

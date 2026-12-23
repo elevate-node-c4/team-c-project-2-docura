@@ -3,7 +3,9 @@ import { AppModule } from './app.module';
 import { DOCS_PATH, setupSwagger } from './swagger';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, {
+    rawBody: true, // the Stripe webhook checks its signature against the raw body
+  });
   app.enableShutdownHooks();
   const port = process.env.PORT ?? 5000;
   // The docs page is for building the app, so it is off in production.

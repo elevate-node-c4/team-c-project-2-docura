@@ -5,6 +5,7 @@ import { paymentCards, paymentCustomers } from '../../database/schema';
 import { SlotHoldsService } from '../booking/slot-holds.service';
 import { formatExpiry, isExpired } from './card-expiry';
 import { CardProvider } from './card-provider';
+import { formatEgp } from './money';
 import type { AddCardDto, EditCardDto } from './payment-methods.dto';
 import { PaymentErrors } from './payment.errors';
 
@@ -232,11 +233,4 @@ function toCardView(card: CardRow) {
     expiryYear: card.expiryYear,
     expired: isExpired(card.expiryMonth, card.expiryYear),
   };
-}
-
-/** 20000 piasters → "200.00". Whole numbers only, no floating-point money. */
-function formatEgp(piastres: number): string {
-  const pounds = Math.floor(piastres / 100);
-  const rest = String(piastres % 100).padStart(2, '0');
-  return `${pounds}.${rest}`;
 }

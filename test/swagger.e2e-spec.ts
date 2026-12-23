@@ -9,6 +9,7 @@ import {
   addCardSchema,
   editCardSchema,
 } from '../src/modules/payment/payment-methods.dto';
+import { checkoutSchema } from '../src/modules/payment/checkout.dto';
 import { REDIS } from '../src/redis/redis.module';
 import { setupSwagger } from '../src/swagger';
 import { FakeRedis } from './support/fake-redis';
@@ -160,6 +161,14 @@ it('shows the saved card endpoints, with examples that can be sent as they are',
   ] as const) {
     expect(schema.safeParse(body).success).toBe(true);
   }
+});
+
+it('shows the checkout endpoint with its key and a ready example', () => {
+  const path = '/api/payment/checkout';
+  expect(docs.paths[path].post?.tags).toEqual(['Checkout']);
+  expect(fieldsOf(docs, path, 'post')).toEqual(['header:idempotency-key']);
+  const example = bodyOf(docs.paths[path].post)?.example as unknown;
+  expect(checkoutSchema.safeParse(example).success).toBe(true);
 });
 
 it('adds the fields only once, even when the app starts twice', async () => {

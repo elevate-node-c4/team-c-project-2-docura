@@ -92,6 +92,14 @@ describe('validateEnv', () => {
     }
   });
 
+  it('the Stripe webhook secret is optional, but must look right', () => {
+    const withSecret = (secret: string) => () =>
+      validateEnv({ ...valid, STRIPE_WEBHOOK_SECRET: secret });
+    expect(withSecret('')).not.toThrow();
+    expect(withSecret('whsec_abc123')).not.toThrow();
+    expect(withSecret('sk_test_abc123')).toThrow(/STRIPE_WEBHOOK_SECRET/);
+  });
+
   it('refuses a live Stripe key outside production', () => {
     expect(() =>
       validateEnv({ ...valid, STRIPE_SECRET_KEY: 'sk_live_abc123' }),

@@ -2,6 +2,7 @@ import './support/test-env';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { and, eq, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
@@ -18,8 +19,10 @@ import {
   users,
 } from '../src/database/schema';
 import { SessionsService } from '../src/modules/auth/sessions.service';
+import { cairoDay, offsetDay } from '../src/modules/booking/cairo-time';
 import { CardProvider } from '../src/modules/payment/card-provider';
 import { PaymentMethodsService } from '../src/modules/payment/payment-methods.service';
+import { PaymentErrors } from '../src/modules/payment/payment.errors';
 import { REDIS } from '../src/redis/redis.module';
 import { FakeCardProvider } from './support/fake-card-provider';
 import { FakeRedis } from './support/fake-redis';
@@ -64,6 +67,27 @@ async function savedCardId(auth: string, kind = 'visa'): Promise<string> {
     holderName: 'Ahmed Mohamed',
   }).expect(201);
   return (response.body as { data: { id: string } }).data.id;
+}
+
+/** A new verified patient with no cards. Returns their Authorization header. */
+async function newPatient(email: string): Promise<string> {
+  const [user] = await db
+    .insert(users)
+    .values({
+      name: 'New Patient',
+      email,
+      phone: '01012345678',
+      gender: 'female',
+      passwordHash: 'test',
+      emailVerifiedAt: new Date(),
+    })
+    .returning();
+  const sessions = app.get(SessionsService);
+  const session = await sessions.start(db, {
+    id: user.id,
+    emailVerified: true,
+  });
+  return 'Bearer ' + session.accessToken;
 }
 
 async function rowsFor(userId: string) {
@@ -180,6 +204,30 @@ describe('who can use saved cards', () => {
   });
 });
 
+describe('every payment endpoint needs a verified patient', () => {
+  const cardPath = `/api/payment/cards/${randomUUID()}`;
+
+  it.each([
+    ['get', '/api/payment/cards'],
+    ['post', '/api/payment/cards'],
+    ['patch', cardPath],
+    ['delete', cardPath],
+    ['get', `/api/payment/holds/${randomUUID()}/summary`],
+  ] as const)(
+    '%s %s: 401 for a guest, 403 when the email is not verified',
+    async (method, path) => {
+      const guest = await api()[method](path).expect(401);
+      expect(guest.body.code).toBe('UNAUTHENTICATED');
+
+      const unverified = await api()
+        [method](path)
+        .set('authorization', authUnverified)
+        .expect(403);
+      expect(unverified.body.code).toBe('EMAIL_NOT_VERIFIED');
+    },
+  );
+});
+
 describe('Add New Card', () => {
   it('saves a card and shows only brand, masked last 4 digits, name and expiry', async () => {
     const token = newCard('visa');
@@ -289,6 +337,35 @@ describe('Add New Card', () => {
       holderName: 'أحمد محمد',
     }).expect(201);
     expect(response.body.data.holderName).toBe('أحمد محمد');
+  });
+
+  it.each(['Al', 'x'.repeat(60), "Mary-Jane O'Neil Jr."])(
+    'accepts the name "%s"',
+    async (holderName) => {
+      const response = await addCard(authB, {
+        paymentMethodId: newCard('visa'),
+        holderName,
+      }).expect(201);
+      expect(response.body.data.holderName).toBe(holderName);
+    },
+  );
+
+  it('answers 503 and saves nothing when Stripe is down, and the same card works later', async () => {
+    const before = (await rowsFor(userA)).length;
+    const body = {
+      paymentMethodId: newCard('visa'),
+      holderName: 'Ahmed Mohamed',
+    };
+    jest
+      .spyOn(stripe, 'attachCard')
+      .mockRejectedValueOnce(PaymentErrors.providerUnavailable());
+
+    const response = await addCard(authA, body).expect(503);
+    expect(response.body.code).toBe('PAYMENT_PROVIDER_UNAVAILABLE');
+    expect(await rowsFor(userA)).toHaveLength(before);
+
+    await addCard(authA, body).expect(201);
+    expect(await rowsFor(userA)).toHaveLength(before + 1);
   });
 
   it('saves nothing when Stripe refuses the card', async () => {
@@ -457,6 +534,22 @@ describe('Payment Method list', () => {
   });
 });
 
+describe('the selected card', () => {
+  it('moves to the next card when the selected one is deleted', async () => {
+    const auth = await newPatient('patient-card-selected@example.test');
+    const older = await savedCardId(auth, 'visa');
+    const newer = await savedCardId(auth, 'mastercard');
+    const selected = async () =>
+      (await cards(auth).expect(200)).body.data.selectedCardId as string | null;
+
+    expect(await selected()).toBe(newer);
+    await deleteCard(auth, newer).expect(204);
+    expect(await selected()).toBe(older);
+    await deleteCard(auth, older).expect(204);
+    expect(await selected()).toBeNull();
+  });
+});
+
 describe('Edit card', () => {
   it('changes the name and expiry date without the card number', async () => {
     const cardId = await savedCardId(authA);
@@ -513,6 +606,51 @@ describe('Edit card', () => {
       .from(paymentCards)
       .where(eq(paymentCards.id, cardId));
     expect(row).toMatchObject({ last4: '4242', expiryMonth: 12 });
+  });
+});
+
+describe('Edit card: more cases', () => {
+  it('answers 404 for a card that does not exist, and so does delete', async () => {
+    const edit = await editCard(authA, randomUUID(), {
+      holderName: 'Ahmed Mohamed',
+    }).expect(404);
+    expect(edit.body.code).toBe('CARD_NOT_FOUND');
+    const remove = await deleteCard(authA, randomUUID()).expect(404);
+    expect(remove.body.code).toBe('CARD_NOT_FOUND');
+  });
+
+  it('accepts a card that ends this month and refuses one that ended last month', async () => {
+    const cardId = await savedCardId(authA);
+    const mmYY = (day: string) => `${day.slice(5, 7)}/${day.slice(2, 4)}`;
+    const today = cairoDay(new Date());
+    const lastMonth = offsetDay(`${today.slice(0, 7)}-01`, -1);
+
+    const response = await editCard(authA, cardId, {
+      expiry: mmYY(today),
+    }).expect(200);
+    expect(response.body.data).toMatchObject({
+      expiry: mmYY(today),
+      expired: false,
+    });
+
+    const refused = await editCard(authA, cardId, {
+      expiry: mmYY(lastMonth),
+    }).expect(400);
+    expect(refused.body.errors[0].field).toBe('expiry');
+  });
+
+  it('changes nothing when Stripe is down', async () => {
+    const cardId = await savedCardId(authA);
+    jest
+      .spyOn(stripe, 'updateCard')
+      .mockRejectedValueOnce(PaymentErrors.providerUnavailable());
+
+    await editCard(authA, cardId, { holderName: 'New Name' }).expect(503);
+    const [row] = await db
+      .select()
+      .from(paymentCards)
+      .where(eq(paymentCards.id, cardId));
+    expect(row.holderName).toBe('Ahmed Mohamed');
   });
 });
 
@@ -702,5 +840,46 @@ describe('price summary on the Payment Method screen', () => {
 
     const expired = await summary(authA, expiredHoldA).expect(409);
     expect(expired.body.code).toBe('HOLD_EXPIRED');
+  });
+
+  it('answers 400 for a wrong id and 404 for a hold that does not exist', async () => {
+    await summary(authA, 'not-a-uuid').expect(400);
+    const unknown = await summary(authA, randomUUID()).expect(404);
+    expect(unknown.body.code).toBe('HOLD_NOT_FOUND');
+  });
+
+  it('writes piasters as pounds, and has no price after the hold is released', async () => {
+    const [slot] = await db
+      .insert(slots)
+      .values({
+        doctorId,
+        clinicId,
+        startsAt: sql`now() + interval '2 days'`,
+        endsAt: sql`now() + interval '2 days 30 minutes'`,
+      })
+      .returning();
+    const [hold] = await db
+      .insert(slotHolds)
+      .values({
+        slotId: slot.id,
+        userId: userA,
+        feePiastres: 35005,
+        expiresAt: sql`now() + interval '10 minutes'`,
+      })
+      .returning();
+
+    const response = await summary(authA, hold.id).expect(200);
+    expect(response.body.data).toMatchObject({
+      totalPiastres: 35005,
+      bookingPrice: '350.05',
+      total: '350.05',
+    });
+
+    await api()
+      .delete(`/api/booking/holds/${hold.id}`)
+      .set('authorization', authA)
+      .expect(204);
+    const released = await summary(authA, hold.id).expect(409);
+    expect(released.body.code).toBe('HOLD_EXPIRED');
   });
 });

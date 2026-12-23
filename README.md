@@ -82,6 +82,8 @@ simultaneous requests, the "one live code" rule, expiry times set by PostgreSQL,
 cascading deletes. Their database has a different name, so they can run at the same time
 as the end-to-end tests.
 
+To try the Sprint 3 endpoints by hand, follow [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
 ## API (Sprint 1)
 
 Every route needs a **verified patient** unless it says otherwise (deny by default). The access

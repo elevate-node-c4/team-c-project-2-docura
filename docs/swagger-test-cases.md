@@ -1,7 +1,7 @@
 # Test the Sprint 3 APIs on Swagger
 
-34 test cases for the 10 new endpoints: doctor profile, time slots, slot holds and saved cards
-(BOOK-1, BOOK-2 and BOOK-3).
+43 test cases for the Sprint 3 endpoints: doctor profile, time slots, slot holds, saved cards and
+checkout (BOOK-1 to BOOK-4).
 
 Do the parts in order: later cases use ids you copy from earlier ones.
 
@@ -194,16 +194,83 @@ again → `404` `CARD_NOT_FOUND`. In `GET /api/payment/cards`, the Visa is now t
 - `GET /api/booking/holds/{holdId}` → `409` `HOLD_EXPIRED`
 - the availability request from case 8 → the morning slot is `available` again
 
+## Part 7: pay and book (BOOK-4)
+
+Use `POST /api/payment/checkout` for cases 35 to 41. It has two inputs:
+
+- `idempotency-key` box: any text without spaces, for example `test-1`. Use a **new** one for each
+  case, unless the case says to repeat it.
+- the body, as below.
+
+First do case 16 again for a new `holdId`. (Case 34 released the old one.)
+
+**35. No key** → `400` `IDEMPOTENCY_KEY_REQUIRED`. Leave the `idempotency-key` box empty.
+
+```json
+{ "holdId": "PASTE_HOLD_ID", "paymentMethodId": "pm_card_visa" }
+```
+
+**36. Two cards** → `400`, "Send cardId or paymentMethodId, not both"
+
+```json
+{ "holdId": "PASTE_HOLD_ID", "paymentMethodId": "pm_card_visa", "cardId": "11111111-1111-4111-8111-111111111111" }
+```
+
+**37. A declined card** → `402` `PAYMENT_DECLINED`, the Failed screen. In the availability request from
+case 8, the slot is `available` again.
+
+```json
+{ "holdId": "PASTE_HOLD_ID", "paymentMethodId": "pm_card_visa_chargeDeclined" }
+```
+
+**38. The same hold after it failed**, with a new key → `409` `HOLD_EXPIRED`
+
+```json
+{ "holdId": "PASTE_HOLD_ID", "paymentMethodId": "pm_card_visa" }
+```
+
+**39. Pay with your saved Visa.** Do case 16 again for a new `holdId`. → `200` `APPOINTMENT_BOOKED`, the
+Done screen. `total` is `"1000.00"`.
+
+```json
+{ "holdId": "PASTE_NEW_HOLD_ID", "cardId": "PASTE_CARD_ID" }
+```
+
+**40. Execute case 39 again**, with the same key → the same answer, with the same `paymentId`. You are
+not charged again.
+
+After case 39, check:
+
+- the availability request from case 8 → the slot is now `booked`
+- `GET /api/catalog/home` → the visit is in `upcomingAppointment`, and `hasUnreadNotifications` is `true`
+- your email → "Your DOCURA appointment is booked"
+- the Stripe dashboard in test mode → one payment of EGP 1,000.00
+
+**41. A card that needs the bank (3-D Secure).** Hold **another** slot first: do case 16 with a different
+`slotId`. → `200` `PAYMENT_ACTION_REQUIRED`, with a `clientSecret`. Copy the `paymentId`.
+
+```json
+{ "holdId": "PASTE_NEW_HOLD_ID", "paymentMethodId": "pm_card_threeDSecure2Required" }
+```
+
+**42.** `GET /api/booking/holds/{holdId}` with this hold → `expiresAt` is now 15 minutes after `createdAt`
+
+**43.** `POST /api/payment/checkout/{paymentId}/finish` with the `paymentId` → still
+`PAYMENT_ACTION_REQUIRED`. Swagger can't show the bank's screen, so this payment can't be completed
+here. When the hold ends, the app cancels it: a few minutes later the same request answers `402`.
+
 ## If something looks wrong
 
 | You see | Reason |
 | --- | --- |
-| `401` in parts 3 to 6 | The token ended after 15 minutes. Do part 2 again |
+| `401` in parts 3 to 7 | The token ended after 15 minutes. Do part 2 again |
 | `403` `EMAIL_NOT_VERIFIED` | This account has not entered its email code yet |
 | Empty `workingDates` | There are no slots left. Run the command in "Before you start" |
 | `503` `PAYMENTS_NOT_CONFIGURED` | `STRIPE_SECRET_KEY` is missing. Add it and restart the app |
+| `500` in part 7 | The new tables are missing. Run `npm run db:migrate` |
 | "Failed to fetch" | The app is not running |
 
-Two rules need a second account, so they are only in the automated tests: another patient can't take a
-held slot, and can't see or use your cards. See `test/booking.e2e-spec.ts` and
-`test/payment-cards.e2e-spec.ts`.
+Some rules are only in the automated tests, because they need a second account or a broken connection:
+another patient can't take a held slot or use your cards, and a payment is finished or refunded when
+the app stops in the middle. See `test/booking.e2e-spec.ts`, `test/payment-cards.e2e-spec.ts` and
+`test/checkout.e2e-spec.ts`.

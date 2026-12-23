@@ -33,6 +33,7 @@ Redis when Ubuntu goes idle.
    | `SMTP_USER` / `SMTP_PASS` | your address / an app password | Optional for a local mail catcher |
    | `MAIL_FROM` | `DOCURA <you@example.com>` | |
    | `STRIPE_SECRET_KEY` | `sk_test_...` | Optional. Without it the app starts and card requests answer `503` (see BOOK-3) |
+   | `STRIPE_WEBHOOK_SECRET` | `whsec_...` | Optional. Only for Stripe's webhook; checkout works without it (see BOOK-4) |
 
    Generate a secret with:
 
@@ -167,11 +168,13 @@ Delivery uses the in-process `EventBus` (`src/common/events/event-bus.ts`):
 
 - Each consumer is retried 4 times with exponential backoff (2, 4 and 8 seconds). After that the
   event is pushed to the Redis list `docura:v1:events:dead-letter` instead of being dropped.
-- Consumers are idempotent: a consumer handles an `eventId` at most once.
+- Consumers are idempotent: a consumer that handled an `eventId` skips it the next time.
+- Events that must not be lost are saved in `outbox_events` first (see [BOOK-4](#sprint-3-checkout-and-payment-book-4)).
 - Logs show the event name, `eventId` and `correlationId` only. Payloads hold emails and codes, so
   they are never logged.
 
-The guest events are described under [Guest events](#guest-events).
+The guest events are described under [Guest events](#guest-events), and the booking and payment
+events under [BOOK-4](#sprint-3-checkout-and-payment-book-4).
 
 ## Redis keys
 
@@ -287,7 +290,7 @@ Guests can save `doctorId`, `clinicId` and `startsAt` with `PUT /api/auth/guest/
 
 The database locks the doctor row before checking availability or creating a hold. An active hold or overlapping appointment blocks the time across clinics. Holds last 10 minutes, with expiry applied at read time and a multi-instance-safe sweep for cleanup. A fee change before hold creation returns `SLOT_PRICE_CHANGED`. The stored price remains fixed once a hold is created.
 
-BOOK-4 can import `BookingModule` and use `SlotHoldsService`. Recheck the hold with `lockForCheckout(tx, userId, holdId)`, use its stored fee, and in the final booking transaction call `consumeForCheckout(tx, userId, holdId)` alongside the appointment insert. Use short database transactions around each database operation and the payment provider's idempotency and reconciliation flow for calls outside the transaction. Call `extendForThreeDS(userId, holdId)` only when the provider requires a challenge. It extends the hold by five minutes once. Appointment writers in BOOK-4 and BOOK-7 should acquire the same doctor row lock before changing slot occupancy.
+Checkout (BOOK-4) uses `SlotHoldsService`: `lockForCheckout` before the card is charged, `extendForThreeDS` when the bank asks for a challenge (five more minutes, once), and `takePaidSlot` in the transaction that saves the appointment. Every appointment writer, also in BOOK-7, should lock the same doctor row before changing slot occupancy. As a last safety net, a unique index allows one appointment per doctor and start time (cancelled ones don't count).
 
 ## Sprint 3 saved payment cards (BOOK-3)
 
@@ -303,9 +306,9 @@ All of them need a verified patient. Another user's card answers `404 CARD_NOT_F
 
 **Card numbers never reach our server.** The app sends the card number, CCV and expiry date to Stripe with the Stripe SDK, and sends only the returned `pm_...` id here. We store the brand, last 4 digits, cardholder name, expiry month and year, and Stripe's id. A body with `cardNumber`, `ccv` or any other extra field is refused with `400`.
 
-When Save Card is not ticked, the app doesn't call `POST /api/payment/cards`; checkout (BOOK-4) can take the `pm_...` id for that one payment.
+When Save Card is not ticked, the app doesn't call `POST /api/payment/cards`; checkout (BOOK-4) takes the `pm_...` id for that one payment.
 
-Each user gets one Stripe customer the first time they save a card (`payment_customers`). BOOK-4 can import `PaymentModule` and call `PaymentMethodsService.cardForPayment(userId, cardId)`: it returns the Stripe card and customer ids, and refuses another user's card (`CARD_NOT_FOUND`) or an expired one (`CARD_EXPIRED`).
+Each user gets one Stripe customer the first time they save a card (`payment_customers`). Checkout (BOOK-4) calls `PaymentMethodsService.cardForPayment(userId, cardId)`: it returns the Stripe card and customer ids, and refuses another user's card (`CARD_NOT_FOUND`) or an expired one (`CARD_EXPIRED`).
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -315,7 +318,7 @@ Each user gets one Stripe customer the first time they save a card (`payment_cus
 | `PAYMENTS_NOT_CONFIGURED` | 503 | `STRIPE_SECRET_KEY` is not set |
 | `PAYMENT_PROVIDER_UNAVAILABLE` | 503 | Stripe could not be reached, or the key is wrong |
 
-All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentModule` imports it and uses `CardProvider`, never the Stripe client. BOOK-4 can add its payment calls to `src/stripe` in the same way.
+All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentModule` imports it and uses `CardProvider`, never the Stripe client. Checkout uses `PaymentProvider` in the same way.
 
 ### Trying it with Stripe test mode
 
@@ -324,3 +327,55 @@ All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentM
 3. Use one of Stripe's test card ids as `paymentMethodId`, for example `pm_card_visa` or `pm_card_mastercard`.
 
 The tests never call Stripe: they use `test/support/fake-card-provider.ts`.
+
+## Sprint 3 checkout and payment (BOOK-4)
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/payment/checkout` | The Confirm button. Header `Idempotency-Key`: a new id for each checkout, the same one when the app retries. Body: `holdId`, and either `cardId` (a saved card) or `paymentMethodId` (a card for this payment only, not saved). Charges the fee locked on the hold. |
+| `POST /api/payment/checkout/:paymentId/finish` | Call it after the bank's screen, or to ask again while the payment is processing. Safe to repeat. |
+| `POST /api/payment/stripe/webhook` | Called by Stripe, not by the app. Needs `STRIPE_WEBHOOK_SECRET`. |
+
+The first two need a verified patient. The app looks at `code` to choose the screen:
+
+| Code | Status | Screen |
+| --- | --- | --- |
+| `APPOINTMENT_BOOKED` | 200 | Done. `data` has the appointment, `summary` ("On Tuesday, July 30 at 3:00 PM with Dr. Ahmed Mohamed"), `reminder` and `receipt` |
+| `PAYMENT_ACTION_REQUIRED` | 200 | The bank's screen (3-D Secure). Give `data.clientSecret` to the Stripe SDK, then call `finish` |
+| `PAYMENT_PROCESSING` | 200 | Wait, then call `finish` again after a few seconds |
+| `PAYMENT_DECLINED` | 402 | Failed. Nothing was charged and the slot is free again, so Try Again starts with a new hold |
+| `HOLD_EXPIRED` | 409 | Nothing was charged. Choose a slot again |
+| `PAYMENT_REFUNDED` | 409 | Rare: charged, but the slot could not be booked. The money goes back by itself |
+| `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` | 400 / 409 | The key is missing, or was used for another hold |
+
+**How a payment works** (`checkout.service.ts`):
+
+1. A short transaction checks the hold and saves a row in `payments`.
+2. Stripe creates the payment (no money moves yet), we save its id, and then Stripe charges the card.
+3. A second short transaction saves the appointment, uses up the hold and saves the `appointment.booked` event.
+
+No transaction is open while we wait for Stripe.
+
+**Never charged twice.** `payments.hold_id` is unique, so a hold can be paid only once, whatever key the app sends. A second tap gets the answer of the first one.
+
+**Never charged without an appointment.** If the app stops after step 2, the row from step 1 is still `processing`. Three things can finish it: the app's retry, Stripe's webhook, or `PaymentReconciler`, which checks unfinished payments every minute. They ask Stripe what happened, then book the slot, free it, or refund the card when the slot is gone. The row is locked while booking, so only one of them does it.
+
+**After the booking.** `OutboxService` reads saved events every 2 seconds and gives them to the consumers. If email is down, the booking is not affected.
+
+| Event | Consumers |
+| --- | --- |
+| `appointment.booked` | `NotificationsConsumer` adds the in-app notification, `BookingEmailConsumer` sends the email, `RemindersService` schedules the reminder |
+| `appointment.reminder_due` | The in-app notification and the reminder email |
+| `payment.refunded` | The in-app notification |
+
+The reminder comes 24 hours before the appointment, or 2 hours before when it was booked later than that. `RemindersService` checks every minute, and skips an appointment that is not `confirmed` any more, so BOOK-6 has nothing to do for reminders. BOOK-7 should change `remind_at` and clear `handled_at`.
+
+Payments, outbox events and reminders are picked up with `FOR UPDATE SKIP LOCKED`, so several copies of the app can run together.
+
+### Trying checkout with Stripe test mode
+
+Use these test cards as `paymentMethodId`: `pm_card_visa` (paid), `pm_card_visa_chargeDeclined` (declined) and `pm_card_threeDSecure2Required` (3-D Secure). The steps are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+The webhook is optional on your computer. To try it, install the [Stripe CLI](https://docs.stripe.com/stripe-cli), run `stripe listen --forward-to localhost:5000/api/payment/stripe/webhook`, and put the `whsec_...` it prints in `config/.env.dev`.
+
+The tests never call Stripe: they use `test/support/fake-payment-provider.ts`.

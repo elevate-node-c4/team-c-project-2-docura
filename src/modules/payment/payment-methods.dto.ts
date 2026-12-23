@@ -1,13 +1,16 @@
 import { z } from 'zod';
 import { isExpired } from './card-expiry';
 
+// The examples fill in the form on the Swagger page (/api/docs).
+
 // Letters (English or Arabic), spaces, dots, apostrophes and dashes.
 const holderName = z
   .string({ error: 'Enter Full Name' })
   .trim()
   .min(2, 'Enter Full Name')
   .max(60, 'Enter at most 60 characters')
-  .regex(/^[\p{L} .'-]+$/u, 'Enter Full Name');
+  .regex(/^[\p{L} .'-]+$/u, 'Enter Full Name')
+  .meta({ example: 'Ahmed Mohamed' });
 
 export const addCardSchema = z.strictObject({
   // The phone app sends the card number, CCV and expiry date to Stripe and gets
@@ -15,10 +18,8 @@ export const addCardSchema = z.strictObject({
   paymentMethodId: z
     .string({ error: 'Enter Card Number' })
     .trim()
-    .regex(
-      /^pm_\w{1,250}$/,
-      'Send the Stripe id of the card (starts with pm_)',
-    ),
+    .regex(/^pm_\w{1,250}$/, 'Send the Stripe id of the card (starts with pm_)')
+    .meta({ example: 'pm_card_visa' }), // Stripe's test Visa card
   holderName,
 });
 
@@ -26,6 +27,7 @@ export const addCardSchema = z.strictObject({
 const expiry = z
   .string({ error: 'Enter Expiry Date' })
   .regex(/^(0[1-9]|1[0-2])\/\d{2}$/, 'Enter Expiry Date as MM/YY')
+  .meta({ example: '08/30' })
   .transform((text) => ({
     month: Number(text.slice(0, 2)),
     year: 2000 + Number(text.slice(3)),

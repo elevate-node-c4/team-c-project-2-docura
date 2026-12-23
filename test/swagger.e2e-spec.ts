@@ -1,10 +1,14 @@
 import './support/test-env'; // must come before AppModule
 import type { INestApplication } from '@nestjs/common';
-import type { OpenAPIObject } from '@nestjs/swagger';
+import type { OpenAPIObject, SchemaObject } from '@nestjs/swagger';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import type { App } from 'supertest/types';
 import { AppModule } from '../src/app.module';
+import {
+  addCardSchema,
+  editCardSchema,
+} from '../src/modules/payment/payment-methods.dto';
 import { REDIS } from '../src/redis/redis.module';
 import { setupSwagger } from '../src/swagger';
 import { FakeRedis } from './support/fake-redis';
@@ -36,6 +40,29 @@ function fieldsOf(docs: OpenAPIObject, path: string, method: 'get' | 'post') {
   const fields = docs.paths[path][method]?.parameters ?? [];
   return fields.map((field) =>
     'in' in field ? `${field.in}:${field.name}` : '',
+  );
+}
+
+type Operation = OpenAPIObject['paths'][string]['post'];
+
+/** What the page says about the JSON body of an endpoint. */
+function bodyOf(operation: Operation) {
+  const body = operation?.requestBody;
+  const schema =
+    body && 'content' in body
+      ? body.content['application/json'].schema
+      : undefined;
+  return schema as SchemaObject | undefined;
+}
+
+/** The body the page fills in when you click "Try it out". */
+function exampleOf(operation: Operation) {
+  const fields = Object.entries(bodyOf(operation)?.properties ?? {});
+  return Object.fromEntries(
+    fields.map(([name, field]) => [
+      name,
+      'example' in field ? (field.example as unknown) : undefined,
+    ]),
   );
 }
 
@@ -104,6 +131,35 @@ it('lets the user send a sign-in token or a guest token', () => {
 it('groups the endpoints by controller', () => {
   expect(docs.paths['/api/auth/sign-in'].post?.tags).toEqual(['Auth']);
   expect(docs.paths['/api/catalog/home'].get?.tags).toEqual(['Catalog']);
+});
+
+it('shows the saved card endpoints, with examples that can be sent as they are', () => {
+  const cards = docs.paths['/api/payment/cards'];
+  const card = docs.paths['/api/payment/cards/{cardId}'];
+  expect(cards.get?.tags).toEqual(['PaymentMethods']);
+  expect(card.delete).toBeDefined();
+
+  expect(bodyOf(cards.post)).toMatchObject({
+    properties: {
+      paymentMethodId: { type: 'string', example: 'pm_card_visa' },
+      holderName: { type: 'string', example: 'Ahmed Mohamed' },
+    },
+    required: ['paymentMethodId', 'holderName'],
+  });
+  // The date is typed as "MM/YY"; our code splits it after that.
+  expect(bodyOf(card.patch)).toMatchObject({
+    properties: {
+      holderName: { type: 'string', example: 'Ahmed Mohamed' },
+      expiry: { type: 'string', example: '08/30' },
+    },
+  });
+
+  for (const [schema, body] of [
+    [addCardSchema, exampleOf(cards.post)],
+    [editCardSchema, exampleOf(card.patch)],
+  ] as const) {
+    expect(schema.safeParse(body).success).toBe(true);
+  }
 });
 
 it('adds the fields only once, even when the app starts twice', async () => {

@@ -829,8 +829,6 @@ describe('price summary on the Payment Method screen', () => {
       currency: 'EGP',
       bookingPricePiastres: 20000,
       totalPiastres: 20000,
-      bookingPrice: '200.00',
-      total: '200.00',
     });
   });
 
@@ -848,7 +846,7 @@ describe('price summary on the Payment Method screen', () => {
     expect(unknown.body.code).toBe('HOLD_NOT_FOUND');
   });
 
-  it('writes piasters as pounds, and has no price after the hold is released', async () => {
+  it('gives the price in whole piasters, and no price after the hold is released', async () => {
     const [slot] = await db
       .insert(slots)
       .values({
@@ -870,9 +868,8 @@ describe('price summary on the Payment Method screen', () => {
 
     const response = await summary(authA, hold.id).expect(200);
     expect(response.body.data).toMatchObject({
+      bookingPricePiastres: 35005,
       totalPiastres: 35005,
-      bookingPrice: '350.05',
-      total: '350.05',
     });
 
     await api()

@@ -113,7 +113,7 @@ your `holdId`.
 | 19 | same | the same, with `clinicId` 2 | its morning slot is `held` too: the doctor can't be in two clinics at once |
 | 20 | `GET /api/booking/holds/{holdId}` | the `holdId` | `200` with the same hold |
 | 21 | same | the id that does not exist | `404` `HOLD_NOT_FOUND` |
-| 22 | `GET /api/payment/holds/{holdId}/summary` | the `holdId` | `200`, `"total": "1000.00"` |
+| 22 | `GET /api/payment/holds/{holdId}/summary` | the `holdId` | `200`, `"totalPiastres": 100000` (piasters: 1000 EGP) |
 
 The hold ends after 10 minutes. If you get `409` `HOLD_EXPIRED` in cases 20 or 22, do case 16 again and
 use the new `holdId`.
@@ -230,7 +230,7 @@ case 8, the slot is `available` again.
 ```
 
 **39. Pay with your saved Visa.** Do case 16 again for a new `holdId`. → `200` `APPOINTMENT_BOOKED`, the
-Done screen. `total` is `"1000.00"`.
+Done screen. `totalPiastres` is `100000`, which is 1000 EGP.
 
 ```json
 { "holdId": "PASTE_NEW_HOLD_ID", "cardId": "PASTE_CARD_ID" }

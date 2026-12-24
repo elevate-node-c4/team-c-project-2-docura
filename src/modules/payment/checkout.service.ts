@@ -12,7 +12,6 @@ import {
 import { cairoDateAndTime } from '../booking/cairo-time';
 import { SlotHoldsService } from '../booking/slot-holds.service';
 import type { CheckoutDto } from './checkout.dto';
-import { formatEgp } from './money';
 import { PaymentMethodsService } from './payment-methods.service';
 import { PaymentProvider, type ProviderPayment } from './payment-provider';
 import { PaymentErrors } from './payment.errors';
@@ -370,7 +369,6 @@ export class CheckoutService {
       receipt: {
         currency: 'EGP',
         totalPiastres: payment.amountPiastres,
-        total: formatEgp(payment.amountPiastres),
         card: { brand: payment.cardBrand, last4: payment.cardLast4 },
       },
     };

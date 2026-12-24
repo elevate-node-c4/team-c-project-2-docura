@@ -349,11 +349,12 @@ describe('payment succeeds', () => {
         reminder: expect.stringContaining('arrive 15 minutes before'),
         receipt: {
           totalPiastres: FEE,
-          total: '300.00',
           card: { brand: 'visa', last4: '4242' },
         },
       },
     });
+    // Amounts are in piasters only.
+    expect(response.body.data.receipt).not.toHaveProperty('total');
     // Ids of Stripe and the patient's email stay on the server.
     expect(JSON.stringify(response.body)).not.toMatch(/pi_|pm_|@example/);
 

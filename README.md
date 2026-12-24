@@ -300,7 +300,7 @@ Checkout (BOOK-4) uses `SlotHoldsService`: `lockForCheckout` before the card is 
 | `POST /api/payment/cards` | Add New Card with Save Card ticked. Body: `paymentMethodId` (the Stripe id the app got, `pm_...`) and `holderName`. Returns the card. Sending the same card again returns the saved one. |
 | `PATCH /api/payment/cards/:cardId` | Change `holderName`, `expiry` (`MM/YY`) or both. Nothing else can be changed. |
 | `DELETE /api/payment/cards/:cardId` | Remove a card. Returns `204`. The row stays (with `deleted_at`) so past payments keep their card details. |
-| `GET /api/payment/holds/:holdId/summary` | Booking Price and Total for the Payment Method screen, from the fee locked on the hold (BOOK-2), in piasters and as `"200.00"`. |
+| `GET /api/payment/holds/:holdId/summary` | Booking Price and Total for the Payment Method screen, from the fee locked on the hold (BOOK-2). In piasters only: `20000` is EGP 200.00, so the app divides by 100 to show it. |
 
 All of them need a verified patient. Another user's card answers `404 CARD_NOT_FOUND`. Responses have `Cache-Control: no-store`. Successful answers use the `{ code, message, data }` shape, like sign-in: `CARDS_LISTED`, `CARD_SAVED` (`201`), `CARD_UPDATED` and `PRICE_SUMMARY`.
 
@@ -340,7 +340,7 @@ The first two need a verified patient. The app looks at `code` to choose the scr
 
 | Code | Status | Screen |
 | --- | --- | --- |
-| `APPOINTMENT_BOOKED` | 200 | Done. `data` has the appointment, `summary` ("On Tuesday, July 30 at 3:00 PM with Dr. Ahmed Mohamed"), `reminder` and `receipt` |
+| `APPOINTMENT_BOOKED` | 200 | Done. `data` has the appointment, `summary` ("On Tuesday, July 30 at 3:00 PM with Dr. Ahmed Mohamed"), `reminder` and `receipt` (`totalPiastres`, in piasters) |
 | `PAYMENT_ACTION_REQUIRED` | 200 | The bank's screen (3-D Secure). Give `data.clientSecret` to the Stripe SDK, then call `finish` |
 | `PAYMENT_PROCESSING` | 200 | Wait, then call `finish` again after a few seconds |
 | `PAYMENT_DECLINED` | 402 | Failed. Nothing was charged and the slot is free again, so Try Again starts with a new hold |

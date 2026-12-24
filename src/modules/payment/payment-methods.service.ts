@@ -5,7 +5,6 @@ import { paymentCards, paymentCustomers } from '../../database/schema';
 import { SlotHoldsService } from '../booking/slot-holds.service';
 import { formatExpiry, isExpired } from './card-expiry';
 import { CardProvider } from './card-provider';
-import { formatEgp } from './money';
 import type { AddCardDto, EditCardDto } from './payment-methods.dto';
 import { PaymentErrors } from './payment.errors';
 
@@ -143,8 +142,6 @@ export class PaymentMethodsService {
       currency: 'EGP',
       bookingPricePiastres: hold.feePiastres,
       totalPiastres: total,
-      bookingPrice: formatEgp(hold.feePiastres),
-      total: formatEgp(total),
     };
   }
 

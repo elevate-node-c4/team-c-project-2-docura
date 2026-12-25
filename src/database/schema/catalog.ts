@@ -177,8 +177,19 @@ export const appointments = pgTable(
     clinicId: uuid('clinic_id').notNull(),
     startsAt: timestamptz('starts_at').notNull(),
     status: text('status').notNull(),
+    // The consultation fee the patient paid (frozen from the hold), in integer piastres.
+    feePiastres: integer('fee_piastres').notNull().default(0),
+    // An appointment may be rescheduled at most once (BOOK-7).
+    rescheduleCount: smallint('reschedule_count').notNull().default(0),
+    rescheduledAt: timestamptz('rescheduled_at'),
+    cancelledAt: timestamptz('cancelled_at'),
   },
   (t) => [
+    check('appointments_nonnegative_fee', sql`${t.feePiastres} >= 0`),
+    check(
+      'appointments_reschedule_once',
+      sql`${t.rescheduleCount} between 0 and 1`,
+    ),
     check(
       'appointments_status',
       sql`${t.status} in ('pending_payment', 'confirmed', 'completed', 'cancelled', 'no_show')`,

@@ -5,7 +5,8 @@ import { appointments, slotHolds, slots } from '../../database/schema';
 
 export const BOOKING_WINDOW_DAYS = 30;
 
-export function bookedSlots(db: DbOrTx) {
+/** `exceptAppointmentId` lets a reschedule ignore the appointment it is moving. */
+export function bookedSlots(db: DbOrTx, exceptAppointmentId?: string) {
   const bookedSlot = alias(slots, 'booked_slot');
   return db
     .select({ id: appointments.id })
@@ -22,6 +23,9 @@ export function bookedSlots(db: DbOrTx) {
       and(
         eq(appointments.doctorId, slots.doctorId),
         ne(appointments.status, 'cancelled'),
+        exceptAppointmentId
+          ? ne(appointments.id, exceptAppointmentId)
+          : undefined,
         or(
           eq(appointments.startsAt, slots.startsAt),
           and(

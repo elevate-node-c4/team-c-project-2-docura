@@ -54,6 +54,16 @@ export const envSchema = z.object({
     (value) => value.includes('@'),
     { error: 'must contain an email address' },
   ),
+
+  // Optional: without it the app starts, and card requests answer 503.
+  STRIPE_SECRET_KEY: z
+    .union([
+      z.literal(''),
+      z.string().regex(/^sk_(test|live)_\w+$/, {
+        error: 'must be a Stripe secret key (sk_test_... or sk_live_...)',
+      }),
+    ])
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -85,6 +95,16 @@ export function validateEnv(
       throw new Error(`Invalid configuration: ${message}`);
     }
     new Logger('Config').warn(message);
+  }
+
+  // A live key charges real cards, so it only works in production.
+  if (
+    result.data.STRIPE_SECRET_KEY?.startsWith('sk_live_') &&
+    result.data.NODE_ENV !== 'production'
+  ) {
+    throw new Error(
+      'Invalid configuration: STRIPE_SECRET_KEY must be a test key (sk_test_...) outside production',
+    );
   }
 
   // Keep every variable (including ones this schema doesn't list) as a string.

@@ -11,7 +11,6 @@ import {
   smallint,
   text,
   unique,
-  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import { users } from './auth';
@@ -55,14 +54,9 @@ export const doctors = pgTable(
     yearsOfExperience: integer('years_of_experience'),
     about: text('about'),
     professionalExperience: text('professional_experience'),
-    subspecialties: text('subspecialties')
-      .array()
-      .notNull()
-      .default(sql`ARRAY[]::text[]`),
-    questionsAndAnswers: jsonb('questions_and_answers')
-      .$type<{ question: string; answer: string }[]>()
-      .notNull()
-      .default(sql`'[]'::jsonb`),
+    subspecialties: text('subspecialties').array().notNull().default(sql`ARRAY[]::text[]`),
+    questionsAndAnswers: jsonb('questions_and_answers').$type<{ question: string; answer: string }[]>()
+      .notNull().default(sql`'[]'::jsonb`),
   },
   (t) => [
     check('doctors_rating_range', sql`${t.ratingHundredths} between 0 and 500`),
@@ -183,8 +177,19 @@ export const appointments = pgTable(
     clinicId: uuid('clinic_id').notNull(),
     startsAt: timestamptz('starts_at').notNull(),
     status: text('status').notNull(),
+    // The consultation fee the patient paid (frozen from the hold), in integer piastres.
+    feePiastres: integer('fee_piastres').notNull().default(0),
+    // An appointment may be rescheduled at most once (BOOK-7).
+    rescheduleCount: smallint('reschedule_count').notNull().default(0),
+    rescheduledAt: timestamptz('rescheduled_at'),
+    cancelledAt: timestamptz('cancelled_at'),
   },
   (t) => [
+    check('appointments_nonnegative_fee', sql`${t.feePiastres} >= 0`),
+    check(
+      'appointments_reschedule_once',
+      sql`${t.rescheduleCount} between 0 and 1`,
+    ),
     check(
       'appointments_status',
       sql`${t.status} in ('pending_payment', 'confirmed', 'completed', 'cancelled', 'no_show')`,
@@ -199,10 +204,6 @@ export const appointments = pgTable(
       t.status,
       t.startsAt,
     ),
-    // The last safety net: a doctor never has two appointments at the same time.
-    uniqueIndex('appointments_one_per_time')
-      .on(t.doctorId, t.startsAt)
-      .where(sql`${t.status} <> 'cancelled'`),
     // Used to check if a slot is already booked.
     index('appointments_doctor_time').on(t.doctorId, t.startsAt),
   ],

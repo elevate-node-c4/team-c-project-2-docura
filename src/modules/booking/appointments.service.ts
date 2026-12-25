@@ -37,7 +37,12 @@ export class AppointmentsService {
    */
   async book(
     tx: Transaction,
-    paid: { userId: string; holdId: string; paymentId: string },
+    paid: {
+      userId: string;
+      holdId: string;
+      paymentId: string;
+      feePiastres: number;
+    },
   ): Promise<string | null> {
     const slot = await this.holds.takePaidSlot(tx, paid.userId, paid.holdId);
     if (!slot) return null;
@@ -50,6 +55,7 @@ export class AppointmentsService {
         clinicId: slot.clinicId,
         startsAt: slot.startsAt,
         status: 'confirmed',
+        feePiastres: paid.feePiastres, // what a free cancellation gives back (BOOK-6)
       })
       .returning();
 

@@ -11,6 +11,7 @@ import { type Database, InjectDb } from '../../database/database.module';
 import { appointmentReminders, appointments } from '../../database/schema';
 import {
   type AppointmentBookedEvent,
+  type AppointmentRescheduledEvent,
   BookingEventNames,
   type ReminderDueEvent,
 } from './booking.events';
@@ -47,6 +48,11 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       RemindersService.name,
       (event) => this.schedule(event),
     );
+    this.events.subscribe<AppointmentRescheduledEvent>(
+      BookingEventNames.rescheduled,
+      RemindersService.name,
+      (event) => this.move(event),
+    );
     this.timer = setInterval(() => {
       this.sendDue().catch(() =>
         this.logger.warn('Could not check the appointment reminders'),
@@ -66,6 +72,25 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
       .insert(appointmentReminders)
       .values({ appointmentId: payload.appointmentId, remindAt })
       .onConflictDoNothing(); // the same event twice: one reminder
+  }
+
+  /** The appointment has a new time, so the reminder gets one too (BOOK-7). */
+  private async move({ payload }: AppointmentRescheduledEvent): Promise<void> {
+    const { appointmentId } = payload;
+    const remindAt = reminderTime(new Date(payload.startsAt), new Date());
+    if (!remindAt) {
+      await this.db
+        .delete(appointmentReminders)
+        .where(eq(appointmentReminders.appointmentId, appointmentId));
+      return;
+    }
+    await this.db
+      .insert(appointmentReminders)
+      .values({ appointmentId, remindAt })
+      .onConflictDoUpdate({
+        target: appointmentReminders.appointmentId,
+        set: { remindAt, handledAt: null },
+      });
   }
 
   /** Publishes appointment.reminder_due for the reminders whose time has come. */

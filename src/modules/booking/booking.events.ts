@@ -2,6 +2,7 @@ import type { DomainEvent } from '../../common/events/event-bus';
 
 export const BookingEventNames = {
   appointmentBooked: 'appointment.booked',
+  rescheduled: 'appointment.rescheduled',
   reminderDue: 'appointment.reminder_due',
 } as const;
 
@@ -16,6 +17,12 @@ export type AppointmentBookedEvent = DomainEvent<
     startsAt: string;
     paymentId: string;
   }
+>;
+
+/** Published by AppointmentChangesService (BOOK-7). `startsAt` is the new time. */
+export type AppointmentRescheduledEvent = DomainEvent<
+  typeof BookingEventNames.rescheduled,
+  { appointmentId: string; userId: string; startsAt: string }
 >;
 
 export type ReminderDueEvent = DomainEvent<

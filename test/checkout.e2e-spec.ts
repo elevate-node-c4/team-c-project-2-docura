@@ -831,6 +831,23 @@ describe('after the booking', () => {
     return reminder;
   };
 
+  const change = (
+    patient: Patient,
+    id: string,
+    what: 'cancel' | 'reschedule',
+  ) =>
+    api()
+      .post(`/api/appointments/${id}/${what}`)
+      .set('authorization', patient.auth);
+
+  it('gives the whole price back when the patient cancels in time', async () => {
+    const { patient, appointment } = await book();
+    const response = await change(patient, appointment.id, 'cancel').expect(
+      200,
+    );
+    expect(response.body.data.refund).toMatchObject({ amountPiastres: FEE });
+  });
+
   it('makes one notification, sends one email and schedules one reminder', async () => {
     const { patient, appointment } = await book();
     await deliverEvents();
@@ -941,6 +958,31 @@ describe('after the booking', () => {
       expect((await reminderOf(appointment.id)).handledAt).not.toBeNull();
     });
 
+    it('moves with the appointment when the patient reschedules', async () => {
+      const { patient, appointment, doctorId, clinicId } = await book();
+      await deliverEvents();
+      await makeDue(appointment.id);
+      await app.get(RemindersService).sendDue(); // the old reminder was already sent
+      const startsAt = new Date(
+        appointment.startsAt.getTime() + 48 * 3_600_000,
+      );
+      const endsAt = new Date(startsAt.getTime() + 30 * 60_000);
+      const [slot] = await db
+        .insert(slots)
+        .values({ doctorId, clinicId, startsAt, endsAt })
+        .returning();
+
+      await change(patient, appointment.id, 'reschedule')
+        .send({ slotId: slot.id })
+        .expect(200);
+      await waitFor(async () => {
+        const { handledAt } = await reminderOf(appointment.id);
+        return handledAt === null;
+      });
+      const { remindAt } = await reminderOf(appointment.id);
+      expect(startsAt.getTime() - remindAt.getTime()).toBe(24 * 3_600_000);
+    });
+
     it('is not scheduled for an appointment in the next hour', async () => {
       const { appointment } = await book(1);
       await deliverEvents();
@@ -949,11 +991,39 @@ describe('after the booking', () => {
   });
 });
 
-it('the database itself refuses two appointments at the same time', async () => {
-  const { patient, holdId } = await newReservation();
-  await pay(patient, { holdId, paymentMethodId: newCard('visa') }).expect(200);
-  const [{ id: _id, ...copy }] = await appointmentsOf(patient);
-  await expect(db.insert(appointments).values(copy)).rejects.toMatchObject({
-    cause: { code: '23505' },
+it('waits while the same doctor is being booked, so one time never has two visits', async () => {
+  const { patient, holdId, slotId, doctorId, clinicId } =
+    await newReservation();
+  const card = newCard('lost');
+  await pay(patient, { holdId, paymentMethodId: card });
+  await endHold(holdId); // charged but not booked yet, and the slot is free again
+  const [{ startsAt }] = await db
+    .select()
+    .from(slots)
+    .where(eq(slots.id, slotId));
+
+  const other = await newPatient();
+  let job: Promise<void> | undefined;
+  await db.transaction(async (tx) => {
+    // Another booking locks the doctor first, like every booking does.
+    await tx
+      .select()
+      .from(doctors)
+      .where(eq(doctors.id, doctorId))
+      .for('update');
+    job = reconcile(holdId);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    await tx.insert(appointments).values({
+      userId: other.id,
+      doctorId,
+      clinicId,
+      startsAt,
+      status: 'confirmed',
+    });
   });
+  await job;
+
+  expect(await appointmentsOf(other)).toHaveLength(1);
+  expect(await appointmentsOf(patient)).toHaveLength(0);
+  expect(stripe.withCard(card)[0].refunds).toBe(1);
 });

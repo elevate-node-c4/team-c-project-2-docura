@@ -61,8 +61,15 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1798050092889,
-      "tag": "0008_sprint3_checkout",
+      "when": 1798203050745,
+      "tag": "0008_sprint3_cancel_reschedule",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798218700246,
+      "tag": "0009_sprint3_checkout",
       "breakpoints": true
     }
   ]

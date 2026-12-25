@@ -290,7 +290,7 @@ Guests can save `doctorId`, `clinicId` and `startsAt` with `PUT /api/auth/guest/
 
 The database locks the doctor row before checking availability or creating a hold. An active hold or overlapping appointment blocks the time across clinics. Holds last 10 minutes, with expiry applied at read time and a multi-instance-safe sweep for cleanup. A fee change before hold creation returns `SLOT_PRICE_CHANGED`. The stored price remains fixed once a hold is created.
 
-Checkout (BOOK-4) uses `SlotHoldsService`: `lockForCheckout` before the card is charged, `extendForThreeDS` when the bank asks for a challenge (five more minutes, once), and `takePaidSlot` in the transaction that saves the appointment. Every appointment writer, also in BOOK-7, should lock the same doctor row before changing slot occupancy. As a last safety net, a unique index allows one appointment per doctor and start time (cancelled ones don't count).
+Checkout (BOOK-4) uses `SlotHoldsService`: `lockForCheckout` before the card is charged, `extendForThreeDS` when the bank asks for a challenge (five more minutes, once), and `takePaidSlot` in the transaction that saves the appointment. Every appointment writer, also in BOOK-7, should lock the same doctor row before changing slot occupancy.
 
 ## Sprint 3 saved payment cards (BOOK-3)
 

@@ -268,6 +268,7 @@ export class CheckoutService {
         userId: payment.userId,
         holdId: payment.holdId,
         paymentId: payment.id,
+        feePiastres: payment.amountPiastres,
       });
       await tx
         .update(payments)

@@ -17,6 +17,10 @@ import {
   PaymentEventNames,
   type PaymentRefundedEvent,
 } from '../payment/payment.events';
+import {
+  PRESCRIPTION_ISSUED,
+  type PrescriptionIssuedEvent,
+} from '../prescription/prescription.events';
 
 /**
  * Makes the in-app notifications. It only listens to events, so booking and payment
@@ -46,6 +50,11 @@ export class NotificationsConsumer implements OnModuleInit {
       PaymentEventNames.refunded,
       name,
       (event) => this.onRefunded(event),
+    );
+    this.events.subscribe<PrescriptionIssuedEvent>(
+      PRESCRIPTION_ISSUED,
+      name,
+      (event) => this.onPrescriptionIssued(event),
     );
   }
 
@@ -80,6 +89,19 @@ export class NotificationsConsumer implements OnModuleInit {
       userId,
       title: 'Payment returned',
       body: `The time you chose was no longer available, so we are returning EGP ${formatEgp(amountPiastres)} to your card.`,
+    });
+  }
+
+  private async onPrescriptionIssued(
+    event: PrescriptionIssuedEvent,
+  ): Promise<void> {
+    const { userId, appointmentId } = event.payload;
+    const visit = await this.appointments.details(appointmentId);
+    await this.save(event, {
+      userId,
+      appointmentId,
+      title: 'Prescription ready',
+      body: `Your prescription from ${doctorTitle(visit.doctor.name)} is ready. You can download it from My Bookings.`,
     });
   }
 

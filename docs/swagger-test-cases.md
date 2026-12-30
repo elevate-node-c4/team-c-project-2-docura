@@ -1,7 +1,7 @@
 # Test the Sprint 3 APIs on Swagger
 
-43 test cases for the Sprint 3 endpoints: doctor profile, time slots, slot holds, saved cards and
-checkout (BOOK-1 to BOOK-4).
+61 test cases for the Sprint 3 endpoints: doctor profile, time slots, slot holds, saved cards,
+checkout, My Bookings and prescriptions (BOOK-1 to BOOK-5).
 
 Do the parts in order: later cases use ids you copy from earlier ones.
 
@@ -259,18 +259,81 @@ After case 39, check:
 `PAYMENT_ACTION_REQUIRED`. Swagger can't show the bank's screen, so this payment can't be completed
 here. When the hold ends, the app cancels it: a few minutes later the same request answers `402`.
 
+## Part 8: My Bookings (BOOK-5)
+
+Do this once, from the project folder. The first command adds sample bookings to your account. The
+second one makes the admin key and saves it in `config/.env.dev`. Then restart the app.
+
+```powershell
+npx ts-node src/database/seed.bookings.ts
+```
+
+```powershell
+node -e "require('fs').appendFileSync('config/.env.dev', '\nADMIN_API_KEY=' + require('crypto').randomBytes(32).toString('hex') + '\n')"
+```
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 44 | `GET /api/appointments` | nothing | `200` `BOOKINGS_FOUND`, with all your bookings, newest first |
+| 45 | same | `tab` = `upcoming` | only `upcoming` ones, with `CANCEL` and `RESCHEDULE` |
+| 46 | same | `tab` = `completed` | 2 sample visits. `DOWNLOAD_PRESCRIPTION` is `"enabled": true` for one and `false` for the other |
+| 47 | same | `tab` = `cancelled` | `RE_BOOK` |
+| 48 | same | `limit` = `2`, `page` = `2` | the next 2 bookings, and `totalPages` |
+| 49 | same | `tab` = `cancelled`, `page` = `50` | `200` with `"bookings": []` |
+| 50 | `GET /api/appointments/{appointmentId}` | the id that does not exist | `404` `APPOINTMENT_NOT_FOUND` |
+
+The no-show visit is only in `all`, and it has no actions.
+
+From case 46, copy two ids: `withPrescription` (`"enabled": true`) and `withoutPrescription`
+(`"enabled": false`).
+
+**Download.** Use `POST /api/appointments/{appointmentId}/prescription/download-link`.
+
+**51.** `withPrescription` → `200` `PRESCRIPTION_LINK_READY`, with a `url` that works for 5 minutes
+
+```json
+{ "format": "pdf" }
+```
+
+**52.** Open `GET /api/appointments/{appointmentId}/prescription/file` and fill in the same
+`appointmentId`, and `format`, `expires` and `signature` from the `url` of case 51 → `200` and a
+**Download file** link
+
+**53. Case 52 again, with `format` = `image`** → `404` `PRESCRIPTION_NOT_FOUND`. A link can't be
+changed. Ask for a new one with `{ "format": "image" }`, and it works.
+
+**54. Case 52 again after 5 minutes** → `410` `DOWNLOAD_LINK_EXPIRED`
+
+**55. Paste the `url` in a new browser tab**, after `http://localhost:5000` → `401`. The link alone is
+not enough.
+
+**56.** Case 51 with `withoutPrescription` → `404` `PRESCRIPTION_NOT_FOUND`
+
+**The back office.** Copy the value of `ADMIN_API_KEY` from `config/.env.dev` into the `x-admin-key`
+box.
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 57 | `POST /api/admin/appointments/{appointmentId}/prescription` | `withoutPrescription`, a wrong key, any PDF or photo | `401` `ADMIN_KEY_INVALID` |
+| 58 | same | the right key, and a text file | `422` `PRESCRIPTION_FILE_NOT_ACCEPTED` |
+| 59 | same | the right key, and a PDF or photo | `201` `PRESCRIPTION_ISSUED`. Case 46 now shows `"enabled": true` for it |
+| 60 | same | case 59 again | `409` `PRESCRIPTION_ALREADY_ISSUED` |
+| 61 | `POST /api/admin/appointments/{appointmentId}/no-show` | the id of an upcoming booking | `409` `NO_SHOW_NOT_ALLOWED`. The visit is not over yet |
+
 ## If something looks wrong
 
 | You see | Reason |
 | --- | --- |
-| `401` in parts 3 to 7 | The token ended after 15 minutes. Do part 2 again |
+| `401` in parts 3 to 8 | The token ended after 15 minutes. Do part 2 again |
 | `403` `EMAIL_NOT_VERIFIED` | This account has not entered its email code yet |
 | Empty `workingDates` | There are no slots left. Run the command in "Before you start" |
 | `503` `PAYMENTS_NOT_CONFIGURED` | `STRIPE_SECRET_KEY` is missing. Add it and restart the app |
-| `500` in part 7 | The new tables are missing. Run `npm run db:migrate` |
+| `500` in parts 7 and 8 | The new tables are missing. Run `npm run db:migrate` |
+| `503` `ADMIN_NOT_CONFIGURED` | `ADMIN_API_KEY` is missing. See the start of part 8, and restart the app |
 | "Failed to fetch" | The app is not running |
 
 Some rules are only in the automated tests, because they need a second account or a broken connection:
 another patient can't take a held slot or use your cards, and a payment is finished or refunded when
-the app stops in the middle. See `test/booking.e2e-spec.ts`, `test/payment-cards.e2e-spec.ts` and
-`test/checkout.e2e-spec.ts`.
+the app stops in the middle. A forwarded prescription link doesn't work for another patient, and an
+appointment completes by itself. See `test/booking.e2e-spec.ts`, `test/payment-cards.e2e-spec.ts`,
+`test/checkout.e2e-spec.ts` and `test/my-bookings.e2e-spec.ts`.

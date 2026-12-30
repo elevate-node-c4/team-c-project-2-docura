@@ -12,6 +12,7 @@ import { EventsModule } from './common/events/event-bus';
 import { OutboxModule } from './common/events/outbox';
 import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AppointmentChangesModule } from './modules/booking/appointment-changes.module';
 import { BookingModule } from './modules/booking/booking.module';
@@ -19,6 +20,7 @@ import { CatalogModule } from './modules/catalog/catalog.module';
 import { FavoritesModule } from './modules/catalog/favorites/favorites.module';
 import { NotificationModule } from './modules/notification/notification.module';
 import { PaymentModule } from './modules/payment/payment.module';
+import { PrescriptionModule } from './modules/prescription/prescription.module';
 import { RedisModule } from './redis/redis.module';
 
 @Module({
@@ -38,7 +40,9 @@ import { RedisModule } from './redis/redis.module';
     BookingModule,
     AppointmentChangesModule,
     PaymentModule,
+    PrescriptionModule,
     NotificationModule,
+    AdminModule,
   ],
   controllers: [AppController],
   providers: [{ provide: APP_FILTER, useClass: AllExceptionsFilter }],

@@ -206,6 +206,10 @@ export const appointments = pgTable(
     ),
     // Used to check if a slot is already booked.
     index('appointments_doctor_time').on(t.doctorId, t.startsAt),
+    // Used every minute to find the appointments that have to become completed.
+    index('appointments_confirmed_by_time')
+      .on(t.startsAt)
+      .where(sql`${t.status} = 'confirmed'`),
   ],
 );
 

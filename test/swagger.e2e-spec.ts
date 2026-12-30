@@ -186,3 +186,26 @@ it('adds the fields only once, even when the app starts twice', async () => {
     await secondApp.close();
   }
 });
+
+it('shows a file button and the admin key box for a prescription upload', () => {
+  const path = '/api/admin/appointments/{appointmentId}/prescription';
+  const operation = docs.paths[path].post;
+  expect(operation?.requestBody).toMatchObject({
+    content: {
+      'multipart/form-data': {
+        schema: { properties: { file: { type: 'string', format: 'binary' } } },
+      },
+    },
+  });
+  expect(fieldsOf(docs, path, 'post')).toEqual(
+    expect.arrayContaining(['header:x-admin-key', 'path:appointmentId']),
+  );
+});
+
+it('shows a box for the tab and the page of My Bookings', () => {
+  expect(fieldsOf(docs, '/api/appointments', 'get')).toEqual([
+    'query:tab',
+    'query:page',
+    'query:limit',
+  ]);
+});

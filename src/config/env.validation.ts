@@ -73,6 +73,13 @@ export const envSchema = z.object({
       }),
     ])
     .optional(),
+  // Optional: without it the app starts, and the admin endpoints answer 503.
+  ADMIN_API_KEY: z
+    .union([
+      z.literal(''),
+      z.string().min(32, { error: 'must have at least 32 characters' }),
+    ])
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

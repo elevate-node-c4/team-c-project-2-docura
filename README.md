@@ -34,6 +34,7 @@ Redis when Ubuntu goes idle.
    | `MAIL_FROM` | `DOCURA <you@example.com>` | |
    | `STRIPE_SECRET_KEY` | `sk_test_...` | Optional. Without it the app starts and card requests answer `503` (see BOOK-3) |
    | `STRIPE_WEBHOOK_SECRET` | `whsec_...` | Optional. Only for Stripe's webhook; checkout works without it (see BOOK-4) |
+   | `ADMIN_API_KEY` | 32+ random characters | Optional. Without it the admin endpoints answer `503` (see BOOK-5) |
 
    Generate a secret with:
 
@@ -174,7 +175,7 @@ Delivery uses the in-process `EventBus` (`src/common/events/event-bus.ts`):
   they are never logged.
 
 The guest events are described under [Guest events](#guest-events), and the booking and payment
-events under [BOOK-4](#sprint-3-checkout-and-payment-book-4).
+events under [BOOK-4](#sprint-3-checkout-and-payment-book-4) and [BOOK-5](#sprint-3-my-bookings-and-prescriptions-book-5).
 
 ## Redis keys
 
@@ -273,6 +274,8 @@ For the filters, add 60 sample doctors and then their genders, titles, cities an
 npx ts-node src/database/seed.doctors.ts
 npx ts-node src/database/seed.filters.ts
 ```
+
+To fill My Bookings, sign up first, and then run `npx ts-node src/database/seed.bookings.ts`. It gives every verified account an upcoming, two completed, a cancelled and a no-show appointment. One of the completed ones has a prescription.
 
 ## Sprint 3 doctor profile and slot holds (BOOK-1 and BOOK-2)
 
@@ -379,3 +382,56 @@ Use these test cards as `paymentMethodId`: `pm_card_visa` (paid), `pm_card_visa_
 The webhook is optional on your computer. To try it, install the [Stripe CLI](https://docs.stripe.com/stripe-cli), run `stripe listen --forward-to localhost:5000/api/payment/stripe/webhook`, and put the `whsec_...` it prints in `config/.env.dev`.
 
 The tests never call Stripe: they use `test/support/fake-payment-provider.ts`.
+
+## Sprint 3 My Bookings and prescriptions (BOOK-5)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/appointments?tab=all&page=1&limit=10` | My Bookings. `tab` is `all`, `upcoming`, `completed` or `cancelled`. Ordered by the time of the visit, newest first. An empty tab answers `200` with `NO_BOOKINGS` and the text of the empty screen. |
+| `GET /api/appointments/:appointmentId` | One booking card. |
+| `POST /api/appointments/:appointmentId/prescription/download-link` | The Select type popup. Body: `format`, `pdf` or `image`. Returns a `url` that works for 5 minutes. |
+| `GET /api/appointments/:appointmentId/prescription/file?...` | That `url`. The answer is the file. After a `200` the app shows "Downloaded Successfully!". |
+| `POST /api/admin/appointments/:appointmentId/prescription` | Back office only. Adds the prescription, as `file` in `multipart/form-data`. |
+| `POST /api/admin/appointments/:appointmentId/no-show` | Back office only. The patient did not come. |
+
+The first four need a verified patient. Another patient's appointment or prescription answers `404`, the same as one that does not exist.
+
+**The status decides the buttons.** Every card has `status` and `actions`. `enabled: false` means that the button is shown in grey.
+
+| `status` | `actions` |
+| --- | --- |
+| `upcoming` | `CANCEL`, and `RESCHEDULE` (grey in the last 24 hours, and after one reschedule) |
+| `completed` | `DOWNLOAD_PRESCRIPTION` (grey when there is no prescription) |
+| `cancelled` | `RE_BOOK` (grey when the doctor or clinic stopped working). `refund` shows the money that is on its way |
+| `no_show` | None. It is only in the All tab, because it is not a completed visit |
+
+**Re-Book** has no endpoint of its own. The app opens the normal booking screen with `doctor.id` and `clinic.id` of the card, so the cancelled appointment never changes.
+
+**Completed by the clock.** `AppointmentLifecycleService` looks every minute for `confirmed` appointments whose time has come and makes them `completed`. My Bookings also looks at the clock (`appointment-status.ts`), so a visit is in the right tab from the first second. A no-show is final: it is never completed, cancelled or refunded.
+
+**Prescriptions are private.**
+
+- The files are in the `prescriptions` table, not in a public folder.
+- The link is signed with the patient's id, the appointment, the format and the end time. The app has to send the access token too, so a forwarded link is useless.
+- After 5 minutes the link answers `410 DOWNLOAD_LINK_EXPIRED`, and the app asks for a new one.
+
+**One upload, two formats.** The back office sends one PDF, PNG or JPEG of up to 5 MB and 5 pages. The upload makes the other format at once (`prescription-file.ts`), so a broken file is refused there and never reaches the patient. The image of a PDF has all its pages under each other.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `APPOINTMENT_NOT_FOUND` | 404 | No such appointment for this user |
+| `PRESCRIPTION_NOT_FOUND` | 404 | No prescription yet, another patient's prescription, or a link that was changed |
+| `DOWNLOAD_LINK_EXPIRED` | 410 | The link is older than 5 minutes |
+| `PRESCRIPTION_FILE_REQUIRED` / `PRESCRIPTION_FILE_NOT_ACCEPTED` / `PAYLOAD_TOO_LARGE` | 400 / 422 / 413 | The file is missing, not a good PDF or picture, or too big |
+| `APPOINTMENT_NOT_COMPLETED` / `PRESCRIPTION_ALREADY_ISSUED` | 409 | The visit is not completed, or has a prescription already |
+| `NO_SHOW_NOT_ALLOWED` | 409 | The visit is not over yet, was cancelled, or has a prescription |
+| `ADMIN_KEY_INVALID` / `ADMIN_NOT_CONFIGURED` | 401 / 503 | The `x-admin-key` header is wrong, or `ADMIN_API_KEY` is not set |
+
+There are no admin accounts. The back office sends the secret `ADMIN_API_KEY` in the `x-admin-key` header. Never put this key in the mobile app.
+
+| Event | Consumers |
+| --- | --- |
+| `appointment.completed` | `CatalogCache` refreshes Home and the doctor profiles |
+| `prescription.issued` | `NotificationsConsumer` adds the "Prescription ready" notification |
+
+The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).

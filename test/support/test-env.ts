@@ -47,6 +47,7 @@ Object.assign(process.env, {
   JWT_REFRESH_TTL_DAYS: '30',
   CODE_HASH_SECRET: 'test-only-code-secret-0123456789-abcdefghijkl',
   ADMIN_API_KEY: 'test-only-admin-key-0123456789-abcdefghijklm',
+  HEALTH_DATA_SECRET: 'test-only-health-secret-0123456789-abcdefghi',
   SMTP_HOST: 'localhost',
   SMTP_PORT: '1025',
   SMTP_SECURE: 'false',

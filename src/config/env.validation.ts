@@ -80,6 +80,13 @@ export const envSchema = z.object({
       z.string().min(32, { error: 'must have at least 32 characters' }),
     ])
     .optional(),
+  // Optional: without it the app starts, and Ask a Doctor answers 503.
+  HEALTH_DATA_SECRET: z
+    .union([
+      z.literal(''),
+      z.string().min(32, { error: 'must have at least 32 characters' }),
+    ])
+    .optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,7 +1,13 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { eq } from 'drizzle-orm';
 import { type DomainEvent, EventBus } from '../../common/events/event-bus';
 import { type Database, InjectDb } from '../../database/database.module';
-import { notifications } from '../../database/schema';
+import { doctorQuestions, notifications } from '../../database/schema';
+import {
+  type QuestionAnsweredEvent,
+  QuestionEventNames,
+  type QuestionOverdueEvent,
+} from '../assistant/ask-doctor/ask-doctor.events';
 import {
   type AppointmentBookedEvent,
   BookingEventNames,
@@ -56,6 +62,16 @@ export class NotificationsConsumer implements OnModuleInit {
       name,
       (event) => this.onPrescriptionIssued(event),
     );
+    this.events.subscribe<QuestionAnsweredEvent>(
+      QuestionEventNames.answered,
+      name,
+      (event) => this.onQuestionAnswered(event),
+    );
+    this.events.subscribe<QuestionOverdueEvent>(
+      QuestionEventNames.overdue,
+      name,
+      (event) => this.onQuestionOverdue(event),
+    );
   }
 
   private async onBooked(event: AppointmentBookedEvent): Promise<void> {
@@ -105,11 +121,45 @@ export class NotificationsConsumer implements OnModuleInit {
     });
   }
 
+  // Nothing medical in these two: notifications are not encrypted.
+  private async onQuestionAnswered(
+    event: QuestionAnsweredEvent,
+  ): Promise<void> {
+    const { userId, questionId } = event.payload;
+    if (!(await this.questionStatus(questionId))) return; // deleted a moment ago
+    await this.save(event, {
+      userId,
+      questionId,
+      title: 'Your question was answered',
+      body: 'A doctor answered your question. Open it to read the answer.',
+    });
+  }
+
+  private async onQuestionOverdue(event: QuestionOverdueEvent): Promise<void> {
+    const { userId, questionId } = event.payload;
+    if ((await this.questionStatus(questionId)) !== 'pending') return;
+    await this.save(event, {
+      userId,
+      questionId,
+      title: 'Your question is still waiting',
+      body: 'Sorry, no doctor has answered your question yet. You can book an appointment with a doctor instead.',
+    });
+  }
+
+  private async questionStatus(questionId: string) {
+    const [question] = await this.db
+      .select({ status: doctorQuestions.status })
+      .from(doctorQuestions)
+      .where(eq(doctorQuestions.id, questionId));
+    return question?.status;
+  }
+
   private async save(
     event: DomainEvent,
     notification: {
       userId: string;
       appointmentId?: string;
+      questionId?: string;
       title: string;
       body: string;
     },

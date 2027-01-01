@@ -13,6 +13,7 @@ import { OutboxModule } from './common/events/outbox';
 import { validateEnv } from './config/env.validation';
 import { DatabaseModule } from './database/database.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { AskDoctorModule } from './modules/assistant/ask-doctor/ask-doctor.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { AppointmentChangesModule } from './modules/booking/appointment-changes.module';
 import { BookingModule } from './modules/booking/booking.module';
@@ -41,6 +42,7 @@ import { RedisModule } from './redis/redis.module';
     AppointmentChangesModule,
     PaymentModule,
     PrescriptionModule,
+    AskDoctorModule,
     NotificationModule,
     AdminModule,
   ],

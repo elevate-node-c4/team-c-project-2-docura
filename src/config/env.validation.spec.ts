@@ -100,13 +100,16 @@ describe('validateEnv', () => {
     expect(withSecret('sk_test_abc123')).toThrow(/STRIPE_WEBHOOK_SECRET/);
   });
 
-  it('the admin key is optional, but can not be short', () => {
-    const withKey = (key: string) => () =>
-      validateEnv({ ...valid, ADMIN_API_KEY: key });
-    expect(withKey('')).not.toThrow();
-    expect(withKey('k'.repeat(32))).not.toThrow();
-    expect(withKey('k'.repeat(31))).toThrow(/ADMIN_API_KEY/);
-  });
+  it.each(['ADMIN_API_KEY', 'HEALTH_DATA_SECRET'])(
+    '%s is optional, but can not be short',
+    (name) => {
+      const withKey = (key: string) => () =>
+        validateEnv({ ...valid, [name]: key });
+      expect(withKey('')).not.toThrow();
+      expect(withKey('k'.repeat(32))).not.toThrow();
+      expect(withKey('k'.repeat(31))).toThrow(name);
+    },
+  );
 
   it('refuses a live Stripe key outside production', () => {
     expect(() =>

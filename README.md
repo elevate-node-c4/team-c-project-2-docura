@@ -35,6 +35,7 @@ Redis when Ubuntu goes idle.
    | `STRIPE_SECRET_KEY` | `sk_test_...` | Optional. Without it the app starts and card requests answer `503` (see BOOK-3) |
    | `STRIPE_WEBHOOK_SECRET` | `whsec_...` | Optional. Only for Stripe's webhook; checkout works without it (see BOOK-4) |
    | `ADMIN_API_KEY` | 32+ random characters | Optional. Without it the admin endpoints answer `503` (see BOOK-5) |
+   | `HEALTH_DATA_SECRET` | 32+ random characters | Optional. Encrypts the medical questions. Without it Ask a Doctor answers `503` (see ENG-2). **Don't change it later:** old questions can't be read with another secret |
 
    Generate a secret with:
 
@@ -175,7 +176,7 @@ Delivery uses the in-process `EventBus` (`src/common/events/event-bus.ts`):
   they are never logged.
 
 The guest events are described under [Guest events](#guest-events), and the booking and payment
-events under [BOOK-4](#sprint-3-checkout-and-payment-book-4) and [BOOK-5](#sprint-3-my-bookings-and-prescriptions-book-5).
+events under [BOOK-4](#sprint-3-checkout-and-payment-book-4), [BOOK-5](#sprint-3-my-bookings-and-prescriptions-book-5) and [ENG-2](#sprint-4-ask-a-doctor-eng-2).
 
 ## Redis keys
 
@@ -275,7 +276,7 @@ npx ts-node src/database/seed.doctors.ts
 npx ts-node src/database/seed.filters.ts
 ```
 
-To fill My Bookings, sign up first, and then run `npx ts-node src/database/seed.bookings.ts`. It gives every verified account an upcoming, two completed, a cancelled and a no-show appointment. One of the completed ones has a prescription.
+To fill My Bookings, sign up first, and then run `npx ts-node src/database/seed.bookings.ts`. It gives every verified account an upcoming, two completed, a cancelled and a no-show appointment. One of the completed ones has a prescription. `npx ts-node src/database/seed.questions.ts` adds three Ask a Doctor questions: answered, waiting, and waiting for more than 24 hours.
 
 ## Sprint 3 doctor profile and slot holds (BOOK-1 and BOOK-2)
 
@@ -433,5 +434,58 @@ There are no admin accounts. The back office sends the secret `ADMIN_API_KEY` in
 | --- | --- |
 | `appointment.completed` | `CatalogCache` refreshes Home and the doctor profiles |
 | `prescription.issued` | `NotificationsConsumer` adds the "Prescription ready" notification |
+
+The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+## Sprint 4 Ask a Doctor (ENG-2)
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/ask-doctor/questions` | Submit. Body: `specialtyId` (from `GET /api/catalog/categories`), `concern` (1 to 50 characters), `symptoms` (1 to 250), `gender` (`male` or `female`) and `age` (1 to 120). All are required. |
+| `GET /api/ask-doctor/questions?page=1&limit=10` | The patient's own questions, newest first. |
+| `GET /api/ask-doctor/questions/:questionId` | One question, with its `status` and its `answer`. |
+| `DELETE /api/ask-doctor/questions/:questionId` | Deletes the question, its answer and its notifications for good. |
+| `GET /api/admin/questions?specialtyId=&page=1&limit=10` | For the doctors. The questions that wait for an answer, oldest first. |
+| `POST /api/admin/questions/:questionId/answer` | For the doctors. Body: `answer`, up to 2000 characters. |
+
+The first four need a verified patient. A guest gets `401` with the actions `SIGN_IN` and `SIGN_UP`. Another patient's question answers `404`. The last two need the `x-admin-key` header, like in BOOK-5.
+
+| `status` | Meaning |
+| --- | --- |
+| `pending` | Waiting for a doctor. After 24 hours `bookDoctor` is the shortcut to the doctors of this specialty |
+| `answered` | `answer` has the text and the time |
+| `emergency` | `urgentCare` has the instructions. No doctor has to answer it |
+
+**The disclaimer** is in every question, so it always travels with the answer. Home also has it, in `askADoctor`, for the form.
+
+**Anonymous.** The doctors get the specialty, the concern, the symptoms, the gender and the age, and nothing about the account. If the patient wrote their own name, an email address or a phone number in the text, the doctor sees `[hidden]` (`hide-identity.ts`).
+
+**Emergencies.** `emergency.ts` looks for the signs of the story, in English and in Egyptian Arabic: chest pain, breathing problems, stroke signs, heavy bleeding and thoughts of suicide. It also looks for emergencies in pregnancy, a baby with a fever, and poisoning. When it finds one, the answer is `EMERGENCY_GUIDANCE` and the question never waits in the queue. A simple list of words can't find every emergency, and sometimes it warns for nothing ("no chest pain"). A doctor should review the list and the text before real patients use it.
+
+**The 24-hour promise.** `QuestionDeadlinesService` looks every minute:
+
+| Without an answer for | What happens |
+| --- | --- |
+| 20 hours | `question.escalated`, a warning in the log, and `escalated: true` in the doctors' list |
+| 24 hours | `question.overdue`: the patient gets a notification. A doctor can still answer |
+
+It also deletes every question after 12 months (BR-44).
+
+**Private.** The question and the answer are encrypted in the database (AES-256-GCM, `health-cipher.ts`). Events and notifications have no medical text, because they are not encrypted.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | A field is missing, too long or wrong. `errors` names every field |
+| `SPECIALTY_NOT_FOUND` | 400 | The specialty does not exist |
+| `QUESTION_NOT_FOUND` | 404 | No such question for this user, or it was deleted |
+| `QUESTION_ALREADY_ANSWERED` | 409 | A doctor already answered it, or it was an emergency |
+| `ASK_DOCTOR_NOT_CONFIGURED` | 503 | `HEALTH_DATA_SECRET` is not set |
+
+| Event | Consumers |
+| --- | --- |
+| `question.answered` | `NotificationsConsumer` adds "Your question was answered" |
+| `question.overdue` | `NotificationsConsumer` adds "Your question is still waiting" |
+| `question.escalated` | None yet. An email to the clinic's team can listen to it |
+| `question.emergency_detected` | None. It stays in `outbox_events` as the audit record (BR-42) |
 
 The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).

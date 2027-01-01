@@ -37,6 +37,7 @@ import {
   specialties,
   users,
 } from '../../database/schema';
+import { DISCLAIMER } from '../assistant/ask-doctor/ask-doctor.texts';
 import { cairoDay, cairoMidnight, offsetDay } from '../booking/cairo-time';
 import { activeHolds, bookedSlots } from '../booking/slot-availability';
 import { CatalogCache } from './catalog-cache.service';
@@ -81,6 +82,8 @@ export class CatalogService {
         title: 'Have a medical question?',
         description:
           'Ask a doctor anonymously for free and get a response within 24 hours.',
+        path: '/api/ask-doctor/questions',
+        disclaimer: DISCLAIMER,
       },
     };
     if (!userId)

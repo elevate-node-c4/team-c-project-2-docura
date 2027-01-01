@@ -1,7 +1,7 @@
-# Test the Sprint 3 APIs on Swagger
+# Test the Sprint 3 and 4 APIs on Swagger
 
-61 test cases for the Sprint 3 endpoints: doctor profile, time slots, slot holds, saved cards,
-checkout, My Bookings and prescriptions (BOOK-1 to BOOK-5).
+78 test cases: doctor profile, time slots, slot holds, saved cards, checkout, My Bookings and
+prescriptions (BOOK-1 to BOOK-5), and Ask a Doctor (ENG-2).
 
 Do the parts in order: later cases use ids you copy from earlier ones.
 
@@ -320,20 +320,93 @@ box.
 | 60 | same | case 59 again | `409` `PRESCRIPTION_ALREADY_ISSUED` |
 | 61 | `POST /api/admin/appointments/{appointmentId}/no-show` | the id of an upcoming booking | `409` `NO_SHOW_NOT_ALLOWED`. The visit is not over yet |
 
+## Part 9: Ask a Doctor (ENG-2)
+
+Do this once, from the project folder. The first command adds the secrets that are missing in
+`config/.env.dev`, and keeps the ones you have. The second one adds three sample questions to your
+account. Then restart the app.
+
+```powershell
+node -e "const fs=require('fs'),f='config/.env.dev';for(const k of ['ADMIN_API_KEY','HEALTH_DATA_SECRET'])if(!new RegExp('^'+k+'=.','m').test(fs.readFileSync(f,'utf8')))fs.appendFileSync(f,'\n'+k+'='+require('crypto').randomBytes(32).toString('hex')+'\n')"
+```
+
+```powershell
+npx ts-node src/database/seed.questions.ts
+```
+
+Copy the `id` of any speciality from `GET /api/catalog/categories`. This is your `specialtyId`.
+
+**Ask.** Use `POST /api/ask-doctor/questions`, signed in as in part 2.
+
+**62. A good question** → `201` `QUESTION_SUBMITTED`, with `"status": "pending"` and the
+`disclaimer`. Copy its `id`: this is your `questionId`.
+
+```json
+{
+  "specialtyId": "PASTE-THE-SPECIALTY-ID",
+  "concern": "Knee pain",
+  "symptoms": "My knee hurts when I climb the stairs.",
+  "gender": "male",
+  "age": 30
+}
+```
+
+Change one thing in case 62 each time:
+
+| # | Change | Expected |
+| --- | --- | --- |
+| 63 | `"age": 200` | `400` `VALIDATION_FAILED`, with `"field": "age"` |
+| 64 | send only `{}` | `400`, with all five fields in `errors` |
+| 65 | `concern` with more than 50 characters | `400` "Please use 50 characters or less" |
+| 66 | `"specialtyId"` = the id that does not exist | `400` `SPECIALTY_NOT_FOUND` |
+| 67 | `"symptoms": "Severe chest pain and I can't breathe"` | `201` `EMERGENCY_GUIDANCE`, with `"status": "emergency"` and `urgentCare` |
+| 68 | `"symptoms": "ألم شديد في الصدر"` | the same as case 67 |
+| 69 | sign out on Swagger (**Authorize** → **Logout**) | `401` `UNAUTHENTICATED`, with `SIGN_IN` and `SIGN_UP`. Sign in again after it |
+
+**Your questions.**
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 70 | `GET /api/ask-doctor/questions` | nothing | `200` `QUESTIONS_FOUND`, newest first. "Sample: answered" has an `answer`, and "Sample: too late" has `bookDoctor` |
+| 71 | `GET /api/ask-doctor/questions/{questionId}` | your `questionId` | `200`, `"status": "pending"` |
+
+**The doctor.** Put the value of `ADMIN_API_KEY` into the `x-admin-key` box.
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 72 | `GET /api/admin/questions` | the right key | `200`, the oldest first, with no name and no email. The emergencies are not there |
+| 73 | same | a wrong key | `401` `ADMIN_KEY_INVALID` |
+| 74 | `POST /api/admin/questions/{questionId}/answer` | your `questionId` and `{ "answer": "Rest your knee for a week." }` | `201` `QUESTION_ANSWERED` |
+| 75 | same | case 74 again | `409` `QUESTION_ALREADY_ANSWERED` |
+| 76 | `GET /api/ask-doctor/questions/{questionId}` | your `questionId` | `"status": "answered"`, with the `answer` and the `disclaimer` |
+
+**Delete.**
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 77 | `DELETE /api/ask-doctor/questions/{questionId}` | your `questionId` | `200` `QUESTION_DELETED` |
+| 78 | same | case 77 again | `404` `QUESTION_NOT_FOUND`. It is gone for good |
+
+There is no screen for the notifications yet. To see them, open the `notifications` table in pgAdmin:
+case 74 adds "Your question was answered", and case 77 removes it. The "too late" sample gets "Your
+question is still waiting" about a minute after the app starts.
+
 ## If something looks wrong
 
 | You see | Reason |
 | --- | --- |
-| `401` in parts 3 to 8 | The token ended after 15 minutes. Do part 2 again |
+| `401` in parts 3 to 9 | The token ended after 15 minutes. Do part 2 again |
 | `403` `EMAIL_NOT_VERIFIED` | This account has not entered its email code yet |
 | Empty `workingDates` | There are no slots left. Run the command in "Before you start" |
 | `503` `PAYMENTS_NOT_CONFIGURED` | `STRIPE_SECRET_KEY` is missing. Add it and restart the app |
-| `500` in parts 7 and 8 | The new tables are missing. Run `npm run db:migrate` |
+| `500` in parts 7 to 9 | The new tables are missing. Run `npm run db:migrate` |
 | `503` `ADMIN_NOT_CONFIGURED` | `ADMIN_API_KEY` is missing. See the start of part 8, and restart the app |
+| `503` `ASK_DOCTOR_NOT_CONFIGURED` | `HEALTH_DATA_SECRET` is missing. See the start of part 9, and restart the app |
 | "Failed to fetch" | The app is not running |
 
 Some rules are only in the automated tests, because they need a second account or a broken connection:
 another patient can't take a held slot or use your cards, and a payment is finished or refunded when
 the app stops in the middle. A forwarded prescription link doesn't work for another patient, and an
 appointment completes by itself. See `test/booking.e2e-spec.ts`, `test/payment-cards.e2e-spec.ts`,
-`test/checkout.e2e-spec.ts` and `test/my-bookings.e2e-spec.ts`.
+`test/checkout.e2e-spec.ts` and `test/my-bookings.e2e-spec.ts`. Nobody can open another patient's
+question, and the 20 and 24 hour limits work: see `test/ask-doctor.e2e-spec.ts`.

@@ -16,6 +16,7 @@ import {
 import { users } from './auth';
 import { createdAt, timestamptz } from './column-types';
 import { doctorTitleEnum, genderEnum, placeTypeEnum } from './enums';
+import { doctorQuestions } from './question';
 
 export const specialties = pgTable(
   'specialties',
@@ -225,6 +226,9 @@ export const notifications = pgTable(
     title: text('title'),
     body: text('body'),
     appointmentId: uuid('appointment_id').references(() => appointments.id),
+    questionId: uuid('question_id').references(() => doctorQuestions.id, {
+      onDelete: 'cascade',
+    }),
     // The event it was made from: the same event never makes two notifications.
     eventId: uuid('event_id').unique(),
     readAt: timestamptz('read_at'),
@@ -234,5 +238,6 @@ export const notifications = pgTable(
     index('notifications_unread_by_user')
       .on(t.userId)
       .where(sql`${t.readAt} IS NULL`),
+    index('notifications_by_question').on(t.questionId),
   ],
 );

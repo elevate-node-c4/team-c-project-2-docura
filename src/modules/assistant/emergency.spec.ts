@@ -27,6 +27,19 @@ it.each([
   'cut my hand and the blood wont stop',
   'I took too many pills',
   'I dont want to be alive anymore',
+  'breath is short',
+  'I think it is a stroke',
+  'one-sided weakness',
+  'numb on the left',
+  'weak right arm',
+  'sudden speech problem',
+  'pregnant with severe headache',
+  'pregnant and no movement',
+  'newborn with high temp',
+  'baby temperature is 39',
+  'the bleeding can not be stopped',
+  'trouble with my bad breathing',
+  'trouble when I try to breathe',
 ])('is an emergency: %s', (text) => {
   expect(isEmergency(text)).toBe(true);
 });
@@ -55,6 +68,18 @@ it.each([
   'مش حاسس بدراعي الشمال فجأة',
   'فقدت الوعي',
   'أخدت جرعة زيادة من الدوا',
+  'نهجان شديد',
+  'اعوجاج في الفم',
+  'تقل في اللسان',
+  'فجأة مش عارف أتكلم',
+  'حامل وفي دم',
+  'حامل ووجع شديد',
+  'الحمل توقف',
+  'الجنين مش بيتحرك',
+  'طفل حديث الولادة حرارته عالية',
+  'صعوبة شديدة في التنفس',
+  'ألم جامد أوي في منطقة الصدر',
+  'ال baby عنده حرارة',
 ])('is an emergency in Arabic: %s', (text) => {
   expect(isEmergency(text)).toBe(true);
 });
@@ -63,6 +88,10 @@ it('finds signs that are split over the two fields', () => {
   expect(isEmergency('My chest' + ' ' + 'strong pain since an hour')).toBe(
     true,
   );
+});
+
+it('ignores invisible characters inside a word', () => {
+  expect(isEmergency('ألم في الص\u200fدر')).toBe(true);
 });
 
 it.each([
@@ -77,6 +106,10 @@ it.each([
   'Headache after work every day',
   'My gums bleed a little when I brush',
   'Is it normal to have cold hands?',
+  'We have a family history of stroke',
+  'My blood pressure changes a lot',
+  'The bleeding stopped after a minute',
+  'I sneeze when I stroke my cat',
   'left side of my back hurts',
   'I am losing weight',
   'عندي صداع من امبارح',

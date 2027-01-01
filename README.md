@@ -460,7 +460,7 @@ The first four need a verified patient. A guest gets `401` with the actions `SIG
 
 **Anonymous.** The doctors get the specialty, the concern, the symptoms, the gender and the age, and nothing about the account. If the patient wrote their own name, an email address or a phone number in the text, the doctor sees `[hidden]` (`hide-identity.ts`).
 
-**Emergencies.** `emergency.ts` looks for the signs of the story, in English and in Egyptian Arabic: chest pain, breathing problems, stroke signs, heavy bleeding and thoughts of suicide. It also looks for emergencies in pregnancy, a baby with a fever, and poisoning. When it finds one, the answer is `EMERGENCY_GUIDANCE` and the question never waits in the queue. A simple list of words can't find every emergency, and sometimes it warns for nothing ("no chest pain"). A doctor should review the list and the text before real patients use it.
+**Emergencies.** `src/modules/assistant/emergency.ts` is one list for Ask a Doctor and Ask AI. It looks for the signs of the story, in English and in Egyptian Arabic: chest pain, breathing problems, stroke signs, heavy bleeding and thoughts of suicide. It also looks for emergencies in pregnancy, a baby with a fever, and poisoning. When it finds one, the answer is `EMERGENCY_GUIDANCE` and the question never waits in the queue. A simple list of words can't find every emergency, and sometimes it warns for nothing ("no chest pain"). A doctor should review the list and the text before real patients use it.
 
 **The 24-hour promise.** `QuestionDeadlinesService` looks every minute:
 
@@ -528,7 +528,7 @@ Add these optional settings to the ignored `config/.env.dev` or supply them via 
 
 ### Safety checks
 
-- Emergency rules in `src/modules/assistant/safety.ts` run before any model request. The classifier can also escalate. Review new phrasing with a clinician before deployment. Rules cannot detect every emergency.
+- Emergency rules in `src/modules/assistant/emergency.ts` (shared with Ask a Doctor) run before any model request. The classifier can also escalate. Review new phrasing with a clinician before deployment. Rules cannot detect every emergency.
 - The provider receives the current and up to five preceding user messages with basic secret masking and catalog specialty names. These messages may contain health data. Review consent, provider retention and data protection before enabling external processing. No patient records or server-generated replies are sent.
 - Only validated routing fields are consumed. Server-authored bilingual guidance streams to the client. Doctor and appointment facts come from read-only queries. Prices are in piastres and slot timestamps are ISO instants. Availability may change before checkout.
 - New message text is encrypted using AES-256-GCM. Legacy plaintext remains readable. The server checks ownership on read and append. A supplied patient ID is rejected.

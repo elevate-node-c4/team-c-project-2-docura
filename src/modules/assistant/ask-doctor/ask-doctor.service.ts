@@ -4,6 +4,7 @@ import { createEvent } from '../../../common/events/event-bus';
 import { OutboxService } from '../../../common/events/outbox';
 import { type Database, InjectDb } from '../../../database/database.module';
 import { doctorQuestions, specialties, users } from '../../../database/schema';
+import { isEmergency } from '../emergency';
 import type {
   AskDoctorDto,
   MyQuestionsDto,
@@ -16,7 +17,6 @@ import {
   QuestionEventNames,
 } from './ask-doctor.events';
 import { DISCLAIMER, URGENT_CARE } from './ask-doctor.texts';
-import { isEmergency } from './emergency';
 import { HealthCipher } from './health-cipher';
 import { hideIdentity } from './hide-identity';
 import { olderThan } from './question-deadlines';

@@ -16,6 +16,11 @@ it.each([
   'أنا حامل وعندي نزيف',
   'baby has a fever',
   'رضيع حرارته عالية',
+  // From the list that is shared with Ask a Doctor (emergency.ts)
+  'I don’t want to live',
+  'I took too many pills',
+  'vomiting blood',
+  'فقدت الوعي',
 ])('overrides normal guidance for %s', (message) =>
   expect(urgent(message)).toBe(true),
 );

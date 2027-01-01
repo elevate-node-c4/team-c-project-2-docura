@@ -1,5 +1,7 @@
+import { isEmergency } from './emergency';
+
 // Emergency protocol v1. Run before quotas, remote calls and normal routing.
-// Keep the rules and bilingual regression cases together when reviewing changes.
+// The emergency words are in emergency.ts, shared with Ask a Doctor.
 export function normalize(text: string) {
   return text
     .normalize('NFKC')
@@ -10,18 +12,9 @@ export function normalize(text: string) {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632))
     .replace(/\s+/g, ' ');
 }
-const emergencyRules = [
-  /chest.{0,25}(pain|hurt|tight|pressur|crush)|(?:pain|pressure|tight).{0,25}chest|(?:وجع|الم|ضغط|ثقل).{0,20}صدر|صدر.{0,16}(وجع|الم|بيوجع|ضاغط)/,
-  /(?:can.?t|can not|cannot|hard|trouble|difficult|struggl|unable|short|stopped).{0,24}breath|breath.{0,16}(difficult|hard|short)|breathless|gasping|choking|ضيق.{0,10}نفس|صعوب.{0,12}تنفس|مش (?:قادر|عارف).{0,14}(تنفس|اخد نفس)|اختناق|مخنوق|نهجان شديد/,
-  /stroke|slurr|face.{0,15}droop|one.side.{0,16}(weak|numb)|(?:weak|numb).{0,22}(one side|left|right)|sudden.{0,20}(weak|numb|confus|speech)|جلطه|سكته|تلعثم|اعوجاج|تقل.{0,8}لسان|فج[ااه].{0,18}(ضعف|تنميل|كلام)|شلل نصفي/,
-  /bleed.{0,18}(heavy|heavily|severe|stop|lot|uncontrol)|(?:heavy|severe|uncontrol|massive).{0,15}bleed|نزيف.{0,15}(شديد|غزير|مش بيقف|حاد)|بنزف كتير|unconscious|فاقد الوعي/,
-  /suicid|kill myself|end my life|want to die|harm myself|انتح|ايذاء نفسي|اقتل نفسي|انهي حياتي|مش عايز[ه]? اعيش|عايز[ه]? اموت|اؤذي نفسي/,
-  /(?:pregnan|حامل|الحمل|جنين).{0,60}(?:bleed|severe|no movement|not moving|نزيف|بنزف|دم|شديد|مش بيتحرك|توقف)|(?:bleed|severe pain|نزيف|الم شديد).{0,45}(?:pregnan|حامل|الحمل)/,
-  /(?:infant|newborn|baby|months? old|رضيع|مولود|شهور|شهرين|حديث الولاده).{0,50}(fever|high temp|temperature|حرار|سخن|حمي|حمى)|(?:fever|حرار|حمى).{0,45}(infant|newborn|baby|month|رضيع|مولود|شهور|شهرين)/,
-];
 export function urgent(text: string, prior: string[] = []) {
+  if (isEmergency(text)) return true;
   const current = normalize(text);
-  if (emergencyRules.some((rule) => rule.test(current))) return true;
   // The age or pregnancy can be in a different turn from the warning sign.
   const context = normalize(prior.slice(-3).join(' '));
   return (

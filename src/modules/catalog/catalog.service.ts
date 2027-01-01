@@ -78,6 +78,7 @@ export class CatalogService {
     const shared = {
       ...sections,
       searchPlaceholder: 'Search by doctor name or specialty',
+      askAI: { method: 'POST', path: '/api/assistant/messages' },
       askADoctor: {
         title: 'Have a medical question?',
         description:

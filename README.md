@@ -489,3 +489,49 @@ It also deletes every question after 12 months (BR-44).
 | `question.emergency_detected` | None. It stays in `outbox_events` as the audit record (BR-42) |
 
 The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+## Sprint 4 • Ask AI (ENG-3, ENG-4)
+
+Home exposes `askAI.path`. Send `POST /api/assistant/messages` with JSON and either
+`x-guest-token` from `POST /api/auth/guest` or a verified patient's bearer token.
+
+```json
+{"message":"My shoulder has hurt for two weeks after the gym"}
+```
+
+Use fetch with a streaming body or curl -N. POST requires a streaming client that supports request bodies.
+Render the SSE events in order.
+
+| Event | Client behavior |
+| --- | --- |
+| start | Save conversationId and display disclaimer immediately. |
+| delta | Append text as plain text. Keep received chunks if disconnected. |
+| done | Read code, optional listings and action. Open action.path for filtered doctor search or navigate to action.screen. Never auto-confirm an action. |
+
+Send the same `conversationId` alongside `message` for follow-ups.
+Read the transcript via `GET /api/auth/guest/history/conversations/:id` using either identity.
+AUTH-5 transfers it asynchronously after sign-in/claim. A different owner gets 404.
+Daily quotas reset at UTC midnight (guest device 10, verified patient 50).
+HTTP 429 includes a localized notice and disclaimer. Emergency instructions bypass AI quota.
+
+### Server configuration
+
+The existing PostgreSQL migrations, Redis and auth configuration are required.
+Add these optional settings to the ignored `config/.env.dev` or supply them via deployment secrets.
+
+| Setting | Effect |
+| --- | --- |
+| OPENAI_API_KEY | Enables server-side OpenAI classification. Without it limited bilingual keyword routing is available locally. |
+| OPENAI_MODEL | Defaults to gpt-4.1-mini. Requires strict JSON schema support. |
+| AI_HISTORY_SECRET | Set a dedicated stable random secret of at least 32 characters before first production use. Defaults to a key derived from CODE_HASH_SECRET. Changing the secret requires re-encrypting old messages. |
+| AI_MONTHLY_CALL_LIMIT | Shared Redis call cap, default 1000. Threshold events at 60%, 80%, 100%. This is a call count, not monetary accounting. |
+
+### Safety checks
+
+- Emergency rules in `src/modules/assistant/safety.ts` run before any model request. The classifier can also escalate. Review new phrasing with a clinician before deployment. Rules cannot detect every emergency.
+- The provider receives the current and up to five preceding user messages with basic secret masking and catalog specialty names. These messages may contain health data. Review consent, provider retention and data protection before enabling external processing. No patient records or server-generated replies are sent.
+- Only validated routing fields are consumed. Server-authored bilingual guidance streams to the client. Doctor and appointment facts come from read-only queries. Prices are in piastres and slot timestamps are ISO instants. Availability may change before checkout.
+- New message text is encrypted using AES-256-GCM. Legacy plaintext remains readable. The server checks ownership on read and append. A supplied patient ID is rejected.
+- Provider timeout, invalid responses and outages produce a localized retry message. ENG-5 owns cost ledgers, monetary ceilings, retention and deletion workflows.
+
+Run `npm test -- --runInBand assistant` and `npm run test:e2e -- assistant.e2e` against a disposable test database.

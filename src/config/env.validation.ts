@@ -35,6 +35,8 @@ const url = (protocols: string[], what: string) =>
 
 export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).optional(),
+  AI_HISTORY_SECRET: z.string().min(32).optional(),
+  AI_MONTHLY_CALL_LIMIT: positiveInt('monthly AI call limit').optional(),
   PORT: positiveInt('HTTP port').optional(),
 
   DATABASE_URL: url(['postgres', 'postgresql'], 'PostgreSQL connection URL'),

@@ -387,9 +387,24 @@ Change one thing in case 62 each time:
 | 77 | `DELETE /api/ask-doctor/questions/{questionId}` | your `questionId` | `200` `QUESTION_DELETED` |
 | 78 | same | case 77 again | `404` `QUESTION_NOT_FOUND`. It is gone for good |
 
-There is no screen for the notifications yet. To see them, open the `notifications` table in pgAdmin:
+To see the notifications, do part 10:
 case 74 adds "Your question was answered", and case 77 removes it. The "too late" sample gets "Your
 question is still waiting" about a minute after the app starts.
+
+## Part 10: Notifications (ENG-1)
+
+Do parts 7 and 9 first, so that there is something to see.
+
+| # | Endpoint | Send | Expected |
+| --- | --- | --- | --- |
+| 79 | `GET /api/notifications/unread-count` | nothing | `200`, `"hasUnread": true` |
+| 80 | `GET /api/notifications` | nothing | `200` with `newest`, `old` and `unreadCount`. Your booking is "Booking Confirmed" |
+| 81 | `PUT /api/doctors/{doctorId}/favorite`, then case 80 | your `doctorId` | "Dr. ... has been added to favorite" is the first one in `newest` |
+| 82 | `POST /api/notifications/read-all` | `{ "group": "newest" }` | `200` `NOTIFICATIONS_MARKED_READ`. `old` does not change |
+| 83 | same | case 82 again | `200`, `"updated": 0` |
+| 84 | same | `{ "group": "all" }` | `400` `VALIDATION_FAILED` |
+| 85 | `GET /api/notifications` | `group` = `old`, `cursor` = `abc` | `400` `INVALID_CURSOR` |
+| 86 | `GET /api/notifications` | sign out first | `401` `UNAUTHENTICATED`, with `SIGN_IN` and `SIGN_UP` |
 
 ## If something looks wrong
 

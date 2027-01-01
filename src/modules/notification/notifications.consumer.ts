@@ -17,7 +17,6 @@ import {
   AppointmentsService,
   doctorTitle,
 } from '../booking/appointments.service';
-import { cairoDateAndTime } from '../booking/cairo-time';
 import { formatEgp } from '../payment/money';
 import {
   PaymentEventNames,
@@ -27,6 +26,8 @@ import {
   PRESCRIPTION_ISSUED,
   type PrescriptionIssuedEvent,
 } from '../prescription/prescription.events';
+import { bookedNotification, reminderNotification } from './notification-texts';
+import { isStillDue } from './reminder-check';
 
 /**
  * Makes the in-app notifications. It only listens to events, so booking and payment
@@ -77,25 +78,33 @@ export class NotificationsConsumer implements OnModuleInit {
   private async onBooked(event: AppointmentBookedEvent): Promise<void> {
     const { userId, appointmentId } = event.payload;
     const visit = await this.appointments.details(appointmentId);
-    const when = cairoDateAndTime(visit.startsAt);
     await this.save(event, {
       userId,
-      appointmentId,
-      title: 'Appointment booked',
-      body: `Your appointment with ${doctorTitle(visit.doctor.name)} is on ${when} at ${visit.clinic.name}. Please arrive 15 minutes before.`,
+      ...bookedNotification({
+        appointmentId,
+        doctorName: visit.doctor.name,
+        clinicName: visit.clinic.name,
+        // From the event: the visit may have moved before this was delivered.
+        startsAt: new Date(event.payload.startsAt),
+      }),
     });
   }
 
   private async onReminderDue(event: ReminderDueEvent): Promise<void> {
     const { userId, appointmentId } = event.payload;
     const visit = await this.appointments.details(appointmentId);
-    if (visit.status !== 'confirmed') return; // cancelled a moment ago
-    const when = cairoDateAndTime(visit.startsAt);
+    if (!isStillDue(event, visit)) return;
     await this.save(event, {
       userId,
-      appointmentId,
-      title: 'Appointment reminder',
-      body: `Don't forget your appointment with ${doctorTitle(visit.doctor.name)} on ${when} at ${visit.clinic.name}. Please arrive 15 minutes before.`,
+      ...reminderNotification(
+        {
+          appointmentId,
+          doctorName: visit.doctor.name,
+          clinicName: visit.clinic.name,
+          startsAt: visit.startsAt,
+        },
+        new Date(event.occurredAt),
+      ),
     });
   }
 
@@ -105,6 +114,7 @@ export class NotificationsConsumer implements OnModuleInit {
       userId,
       title: 'Payment returned',
       body: `The time you chose was no longer available, so we are returning EGP ${formatEgp(amountPiastres)} to your card.`,
+      params: { amountPiastres },
     });
   }
 
@@ -118,6 +128,7 @@ export class NotificationsConsumer implements OnModuleInit {
       appointmentId,
       title: 'Prescription ready',
       body: `Your prescription from ${doctorTitle(visit.doctor.name)} is ready. You can download it from My Bookings.`,
+      params: { doctorName: visit.doctor.name },
     });
   }
 
@@ -162,6 +173,7 @@ export class NotificationsConsumer implements OnModuleInit {
       questionId?: string;
       title: string;
       body: string;
+      params?: Record<string, unknown>;
     },
   ): Promise<void> {
     await this.db

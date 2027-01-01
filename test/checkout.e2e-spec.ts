@@ -856,7 +856,7 @@ describe('after the booking', () => {
     expect(others).toHaveLength(0);
     expect(notification).toMatchObject({
       type: 'appointment.booked',
-      title: 'Appointment booked',
+      title: 'Booking Confirmed',
       appointmentId: appointment.id,
       readAt: null,
     });

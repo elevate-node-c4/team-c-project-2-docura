@@ -490,6 +490,41 @@ It also deletes every question after 12 months (BR-44).
 
 The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
 
+## Sprint 4 Notifications inbox (ENG-1)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/notifications` | The whole screen: the first page of `newest` and of `old`, and `unreadCount`. |
+| `GET /api/notifications?group=old&limit=20&cursor=...` | One group. Send `nextCursor` of the last answer as `cursor` to get the next page. `null` means the end. `limit` is 1 to 50. |
+| `GET /api/notifications/unread-count` | The Home bell: `unreadCount` and `hasUnread`. Home also has `hasUnreadNotifications`. |
+| `POST /api/notifications/read-all` | "Mark all as Read". Body: `group`, `newest` or `old`. The other group does not change, and a second tap changes nothing. |
+
+All of them need a verified patient. A guest gets `401` with the actions `SIGN_IN` and `SIGN_UP`. Every query starts from the patient's own id, so nobody sees or marks another patient's notifications.
+
+**Newest and Old.** Newest is the last 24 hours, by the clock of the database. The line is `NEWEST_WINDOW_HOURS` in `notification-inbox.ts`.
+
+**What a notification has.** `type` is the event's name. `title` and `body` are English. `params` has the names, times (ISO) and amounts, so the app can write the text in Arabic. `appointmentId` or `questionId` says what a tap opens.
+
+| Event | Consumer | Title |
+| --- | --- | --- |
+| `appointment.booked` | `NotificationsConsumer` | Booking Confirmed |
+| `appointment.reminder_due` | `NotificationsConsumer` | Appointment Reminder |
+| `payment.refunded` | `NotificationsConsumer` | Payment returned |
+| `prescription.issued` | `NotificationsConsumer` | Prescription ready |
+| `question.answered`, `question.overdue` | `NotificationsConsumer` | Your question was answered / is still waiting |
+| `doctor.favorited` | `EngagementNotificationsConsumer` | Added to favorites |
+| `appointment.cancelled` | `EngagementNotificationsConsumer` | Appointment cancelled |
+| `appointment.rescheduled` | `EngagementNotificationsConsumer` | Appointment rescheduled |
+
+Only one of the two consumers listens to each event. `notifications.event_id` is unique, so the same event twice makes one notification.
+
+**Silent reminders.** A reminder is dropped, in the app and by email, when the visit was cancelled or moved after the reminder was made (`reminder-check.ts`).
+
+| Code | Status | When |
+| --- | --- | --- |
+| `INVALID_CURSOR` | 400 | The cursor was changed or made up |
+| `VALIDATION_FAILED` | 400 | A wrong `group` or `limit`, or a `cursor` without a `group` |
+
 ## Sprint 4 • Ask AI (ENG-3, ENG-4)
 
 Home exposes `askAI.path`. Send `POST /api/assistant/messages` with JSON and either

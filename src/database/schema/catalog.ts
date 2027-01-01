@@ -225,6 +225,9 @@ export const notifications = pgTable(
     type: text('type'),
     title: text('title'),
     body: text('body'),
+    // Values for the app to fill into its own translated text (BR-46); title and body
+    // above are the English fallback.
+    params: jsonb('params').$type<Record<string, unknown>>(),
     appointmentId: uuid('appointment_id').references(() => appointments.id),
     questionId: uuid('question_id').references(() => doctorQuestions.id, {
       onDelete: 'cascade',
@@ -239,5 +242,7 @@ export const notifications = pgTable(
       .on(t.userId)
       .where(sql`${t.readAt} IS NULL`),
     index('notifications_by_question').on(t.questionId),
+    // The inbox: one patient's notifications, newest first, paged without gaps.
+    index('notifications_inbox').on(t.userId, t.createdAt, t.id),
   ],
 );

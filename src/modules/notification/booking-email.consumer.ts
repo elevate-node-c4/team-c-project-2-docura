@@ -13,6 +13,7 @@ import {
   type ReminderDueEvent,
 } from '../booking/booking.events';
 import { cairoDateAndTime } from '../booking/cairo-time';
+import { isStillDue } from './reminder-check';
 
 /** 5 tries in about a minute, in case the mail server is down for a moment. */
 const RETRIES = { maxAttempts: 5, baseDelayMs: 5_000 };
@@ -37,10 +38,15 @@ export class BookingEmailConsumer implements OnModuleInit {
     this.events.subscribe<ReminderDueEvent>(
       BookingEventNames.reminderDue,
       name,
-      ({ payload }) =>
-        this.send(payload.appointmentId, appointmentReminderEmail),
+      (event) => this.sendReminder(event),
       RETRIES,
     );
+  }
+
+  private async sendReminder(event: ReminderDueEvent): Promise<void> {
+    const visit = await this.appointments.details(event.payload.appointmentId);
+    if (!isStillDue(event, visit)) return;
+    await this.mail.send(await appointmentReminderEmail(visit));
   }
 
   private async send(

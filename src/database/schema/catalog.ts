@@ -16,6 +16,7 @@ import {
 import { users } from './auth';
 import { createdAt, timestamptz } from './column-types';
 import { doctorTitleEnum, genderEnum, placeTypeEnum } from './enums';
+import { doctorQuestions } from './question';
 
 export const specialties = pgTable(
   'specialties',
@@ -206,6 +207,10 @@ export const appointments = pgTable(
     ),
     // Used to check if a slot is already booked.
     index('appointments_doctor_time').on(t.doctorId, t.startsAt),
+    // Used every minute to find the appointments that have to become completed.
+    index('appointments_confirmed_by_time')
+      .on(t.startsAt)
+      .where(sql`${t.status} = 'confirmed'`),
   ],
 );
 
@@ -216,6 +221,19 @@ export const notifications = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    // What the Notifications screen shows (Sprint 4). `type` is the event's name.
+    type: text('type'),
+    title: text('title'),
+    body: text('body'),
+    // Values for the app to fill into its own translated text (BR-46); title and body
+    // above are the English fallback.
+    params: jsonb('params').$type<Record<string, unknown>>(),
+    appointmentId: uuid('appointment_id').references(() => appointments.id),
+    questionId: uuid('question_id').references(() => doctorQuestions.id, {
+      onDelete: 'cascade',
+    }),
+    // The event it was made from: the same event never makes two notifications.
+    eventId: uuid('event_id').unique(),
     readAt: timestamptz('read_at'),
     createdAt: createdAt(),
   },
@@ -223,5 +241,8 @@ export const notifications = pgTable(
     index('notifications_unread_by_user')
       .on(t.userId)
       .where(sql`${t.readAt} IS NULL`),
+    index('notifications_by_question').on(t.questionId),
+    // The inbox: one patient's notifications, newest first, paged without gaps.
+    index('notifications_inbox').on(t.userId, t.createdAt, t.id),
   ],
 );

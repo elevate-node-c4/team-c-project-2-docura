@@ -63,6 +63,37 @@ describe('EventBus', () => {
     expect(handled).toEqual([event.eventId]);
   });
 
+  it('publishAndWait waits until every consumer is done, and never throws', async () => {
+    let done = false;
+    bus.subscribe('thing.happened', 'Slow', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      done = true;
+    });
+    bus.subscribe(
+      'thing.happened',
+      'Broken',
+      () => Promise.reject(new Error('boom')),
+      { maxAttempts: 1 },
+    );
+    await bus.publishAndWait(createEvent('thing.happened', {}));
+    expect(done).toBe(true);
+    expect(redis.lists.get(DEAD_LETTER_KEY)).toHaveLength(1);
+  });
+
+  it('remembers a handled event for a week, but a started one for minutes only', async () => {
+    const event = createEvent('thing.happened', {});
+    const key = `docura:v1:events:handled:Worker:${event.eventId}`;
+    let whileWorking = 0;
+    bus.subscribe('thing.happened', 'Worker', () => {
+      whileWorking = redis.secondsLeft(key) ?? 0;
+      return Promise.resolve();
+    });
+    await bus.publishAndWait(event);
+    // If the app stops while working, the outbox (5 minutes) can deliver it again.
+    expect(whileWorking).toBeLessThan(5 * 60);
+    expect(redis.secondsLeft(key)).toBeGreaterThan(6 * 24 * 60 * 60);
+  });
+
   it('lets each consumer handle the event independently', async () => {
     const handledBy: string[] = [];
     for (const name of ['First', 'Second']) {
@@ -138,6 +169,18 @@ describe('EventBus', () => {
       `thing.happened published (eventId=${event.eventId}, correlationId=request-1234-abcd)`,
     );
     expect(logged.join('\n')).not.toContain('someone@example.com');
+  });
+
+  it('logs a failed query without its values', async () => {
+    const failed = new Error('Failed query: insert ... params: Dr. Mona', {
+      cause: new Error('the connection was closed'),
+    });
+    bus.subscribe('thing.happened', 'Worker', () => Promise.reject(failed), {
+      maxAttempts: 1,
+    });
+    await bus.publishAndWait(createEvent('thing.happened', {}));
+    expect(logged.join('\n')).toContain('the connection was closed');
+    expect(logged.join('\n')).not.toContain('Dr. Mona');
   });
 
   it('uses the event id as correlation id outside a request', () => {

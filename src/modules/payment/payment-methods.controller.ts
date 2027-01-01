@@ -81,7 +81,7 @@ export class PaymentMethodsController {
   }
 }
 
-function userIdOf(request: AuthRequest): string {
+export function userIdOf(request: AuthRequest): string {
   if (!request.user) throw AuthErrors.unauthenticated();
   return request.user.userId;
 }

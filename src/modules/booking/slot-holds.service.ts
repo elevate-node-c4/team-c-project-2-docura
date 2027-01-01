@@ -45,6 +45,7 @@ import { cairoDay, cairoMidnight, offsetDay } from './cairo-time';
 
 const HOLD_MINUTES = 10;
 const EXTENSION_MINUTES = 5;
+const CHARGING_SECONDS = 30;
 const dbNow = sql`statement_timestamp()`;
 const runningHold = and(
   isNull(slotHolds.closedAt),
@@ -172,8 +173,8 @@ export class SlotHoldsService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * BOOK-4 uses this in the short DB transaction immediately before finalizing an
-   * appointment. Other appointment writers must guard the same doctor row first.
+   * BOOK-4 uses this when the patient taps Confirm, just before the card is charged.
+   * Other appointment writers must guard the same doctor row first.
    */
   async lockForCheckout(tx: Transaction, userId: string, holdId: string) {
     const [owned] = await tx
@@ -254,6 +255,77 @@ export class SlotHoldsService implements OnModuleInit, OnModuleDestroy {
       )
       .returning({ id: slotHolds.id });
     if (!hold) throw holdExpired();
+  }
+
+  /**
+   * Call when Confirm was tapped in time and the card is about to be charged. A hold in
+   * its last seconds gets up to 30 more, so it can't end while Stripe is answering.
+   */
+  async keepWhileCharging(tx: Transaction, holdId: string) {
+    await tx
+      .update(slotHolds)
+      .set({
+        expiresAt: sql`greatest(${slotHolds.expiresAt}, ${dbNow} + make_interval(secs => ${CHARGING_SECONDS}))`,
+      })
+      .where(and(eq(slotHolds.id, holdId), runningHold));
+  }
+
+  async isRunning(holdId: string): Promise<boolean> {
+    const [hold] = await this.db
+      .select({ id: slotHolds.id })
+      .from(slotHolds)
+      .where(and(eq(slotHolds.id, holdId), runningHold));
+    return hold !== undefined;
+  }
+
+  /**
+   * The patient has paid: takes the slot for the appointment. Normally the hold is still
+   * running. After a crash or a slow bank it may have ended; then the slot is taken only
+   * if it is still free. Returns null when it can't be booked any more.
+   */
+  async takePaidSlot(tx: Transaction, userId: string, holdId: string) {
+    const [owned] = await tx
+      .select({ slotId: slotHolds.slotId })
+      .from(slotHolds)
+      .where(and(eq(slotHolds.id, holdId), eq(slotHolds.userId, userId)));
+    if (!owned) return null;
+    const slot = await this.lockDoctorForSlot(tx, owned.slotId);
+
+    const [state] = await tx
+      .select({
+        ownHoldRunning: sql<boolean>`exists (select 1 from ${slotHolds}
+          where ${slotHolds.id} = ${holdId} and ${runningHold})`,
+        held: sql<boolean>`${exists(activeHolds(tx))}`,
+        booked: sql<boolean>`${exists(bookedSlots(tx))}`,
+      })
+      .from(slots)
+      .innerJoin(doctors, eq(doctors.id, slots.doctorId))
+      .innerJoin(
+        doctorClinics,
+        and(
+          eq(doctorClinics.doctorId, slots.doctorId),
+          eq(doctorClinics.clinicId, slots.clinicId),
+        ),
+      )
+      .innerJoin(clinics, eq(clinics.id, slots.clinicId))
+      .where(
+        and(
+          eq(slots.id, owned.slotId),
+          gt(slots.startsAt, dbNow),
+          eq(doctors.active, true),
+          isNotNull(doctors.verifiedAt),
+          eq(doctorClinics.active, true),
+          eq(clinics.active, true),
+        ),
+      );
+    const heldByOther = state?.held && !state.ownHoldRunning;
+    if (!state || state.booked || heldByOther) return null;
+
+    await tx
+      .update(slotHolds)
+      .set({ closedAt: dbNow, closeReason: 'consumed' })
+      .where(and(eq(slotHolds.id, holdId), isNull(slotHolds.closedAt)));
+    return slot;
   }
 
   onModuleInit() {

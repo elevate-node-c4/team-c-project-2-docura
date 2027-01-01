@@ -9,6 +9,7 @@ import {
 import type { Request, Response } from 'express';
 import { currentCorrelationId } from '../events/correlation-id';
 import type { ErrorBody } from './app.exception';
+import { describeError } from './describe-error';
 
 /**
  * One error shape for every response (§10.A.3): { statusCode, code, message, errors?,
@@ -41,7 +42,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
   private unexpected(exception: unknown, request: Request): ErrorBody {
     const id = currentCorrelationId();
     this.logger.error(
-      `${request.method} ${request.path} failed${id ? ` (correlationId=${id})` : ''}: ${describe(exception)}`,
+      `${request.method} ${request.path} failed${id ? ` (correlationId=${id})` : ''}: ${describeError(exception)}`,
       stackFrames(exception),
     );
     return {
@@ -100,20 +101,6 @@ function codeFor(status: number): string {
     status
   ];
   return name ?? (status >= 500 ? 'INTERNAL_ERROR' : 'REQUEST_FAILED');
-}
-
-/**
- * Drizzle wraps database errors as "Failed query: <sql> params: <values>", and the
- * values can be emails or password hashes. Log the database's own error instead.
- */
-function describe(exception: unknown): string {
-  if (!(exception instanceof Error)) return String(exception);
-  const cause = exception.cause;
-  if (exception.message.startsWith('Failed query:') && cause instanceof Error) {
-    const code = (cause as { code?: unknown }).code;
-    return `${cause.name}: ${cause.message}${typeof code === 'string' ? ` (code ${code})` : ''}`;
-  }
-  return `${exception.name}: ${exception.message}`;
 }
 
 /** Only the "at ..." lines: the first stack line repeats the message. */

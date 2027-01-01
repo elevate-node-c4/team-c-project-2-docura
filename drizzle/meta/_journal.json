@@ -64,6 +64,34 @@
       "when": 1798203050745,
       "tag": "0008_sprint3_cancel_reschedule",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798218700246,
+      "tag": "0009_sprint3_checkout",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798667607402,
+      "tag": "0010_sprint3_my_bookings",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798813466070,
+      "tag": "0011_sprint4_ask_a_doctor",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798829072401,
+      "tag": "0012_sprint4_notifications_inbox",
+      "breakpoints": true
     }
   ]
 }

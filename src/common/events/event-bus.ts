@@ -1,6 +1,7 @@
 import { Global, Inject, Injectable, Logger, Module } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { describeError } from '../errors/describe-error';
 import { REDIS, type RedisClient } from '../../redis/redis.module';
 import { currentCorrelationId } from './correlation-id';
 
@@ -44,6 +45,11 @@ interface Subscription {
 }
 
 const HANDLED_TTL_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * While a consumer is working, its claim on the event is short. If the app stops before
+ * the work is done, the claim ends and the outbox can deliver the event again.
+ */
+const WORKING_TTL_SECONDS = 4 * 60;
 export const DEAD_LETTER_KEY = 'docura:v1:events:dead-letter';
 
 /**
@@ -53,7 +59,9 @@ export const DEAD_LETTER_KEY = 'docura:v1:events:dead-letter';
  *   the request that published the event.
  * - Each consumer is retried with exponential backoff, then dead-lettered to a Redis list
  *   (`docura:v1:events:dead-letter`) instead of being dropped silently.
- * - Idempotent: a consumer handles one eventId at most once (Redis SET NX).
+ * - Idempotent: a consumer that handled an eventId skips it the next time (Redis SET NX).
+ * - Events that must survive a restart are saved with OutboxService (outbox.ts), which
+ *   delivers them through publishAndWait().
  * - Logs the event name, eventId and correlationId only, never payloads (they hold emails
  *   and codes).
  */
@@ -87,6 +95,16 @@ export class EventBus {
     }
   }
 
+  /** Like publish(), but resolves when every consumer is done with the event. Never throws. */
+  async publishAndWait(event: DomainEvent): Promise<void> {
+    this.logger.log(`${event.name} published ${describe(event)}`);
+    await Promise.all(
+      (this.subscriptions.get(event.name) ?? []).map((subscription) =>
+        this.deliver(event, subscription),
+      ),
+    );
+  }
+
   private async deliver(event: DomainEvent, sub: Subscription): Promise<void> {
     const tag = `${event.name} -> ${sub.consumer} ${describe(event)}`;
     const handledKey = `docura:v1:events:handled:${sub.consumer}:${event.eventId}`;
@@ -99,10 +117,11 @@ export class EventBus {
       try {
         await sub.handle(event);
         this.logger.log(`${tag} handled`);
+        await this.markHandled(handledKey);
         return;
       } catch (error) {
         this.logger.warn(
-          `${tag} attempt ${attempt}/${sub.maxAttempts} failed: ${errorMessage(error)}`,
+          `${tag} attempt ${attempt}/${sub.maxAttempts} failed: ${describeError(error)}`,
         );
         if (attempt < sub.maxAttempts) {
           await sleep(sub.baseDelayMs * 2 ** (attempt - 1));
@@ -126,7 +145,20 @@ export class EventBus {
       await this.redis.del(handledKey); // lets a manual replay handle it again
     } catch (error) {
       this.logger.error(
-        `${tag} could not be written to the dead-letter list: ${errorMessage(error)}`,
+        `${tag} could not be written to the dead-letter list: ${describeError(error)}`,
+      );
+    }
+  }
+
+  /** Keeps the claim for a week, so the same event is not handled twice. */
+  private async markHandled(key: string): Promise<void> {
+    try {
+      await this.redis.set(key, '1', {
+        expiration: { type: 'EX', value: HANDLED_TTL_SECONDS },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `could not remember a handled event (${describeError(error)})`,
       );
     }
   }
@@ -136,12 +168,12 @@ export class EventBus {
     try {
       const result = await this.redis.set(key, '1', {
         condition: 'NX',
-        expiration: { type: 'EX', value: HANDLED_TTL_SECONDS },
+        expiration: { type: 'EX', value: WORKING_TTL_SECONDS },
       });
       return result === 'OK';
     } catch (error) {
       this.logger.warn(
-        `idempotency check unavailable (${errorMessage(error)}); handling anyway`,
+        `idempotency check unavailable (${describeError(error)}); handling anyway`,
       );
       return true;
     }
@@ -150,10 +182,6 @@ export class EventBus {
 
 function describe(event: DomainEvent): string {
   return `(eventId=${event.eventId}, correlationId=${event.correlationId})`;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 @Global()

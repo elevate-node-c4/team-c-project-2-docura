@@ -33,6 +33,9 @@ Redis when Ubuntu goes idle.
    | `SMTP_USER` / `SMTP_PASS` | your address / an app password | Optional for a local mail catcher |
    | `MAIL_FROM` | `DOCURA <you@example.com>` | |
    | `STRIPE_SECRET_KEY` | `sk_test_...` | Optional. Without it the app starts and card requests answer `503` (see BOOK-3) |
+   | `STRIPE_WEBHOOK_SECRET` | `whsec_...` | Optional. Only for Stripe's webhook; checkout works without it (see BOOK-4) |
+   | `ADMIN_API_KEY` | 32+ random characters | Optional. Without it the admin endpoints answer `503` (see BOOK-5) |
+   | `HEALTH_DATA_SECRET` | 32+ random characters | Optional. Encrypts the medical questions. Without it Ask a Doctor answers `503` (see ENG-2). **Don't change it later:** old questions can't be read with another secret |
 
    Generate a secret with:
 
@@ -81,6 +84,8 @@ The integration tests check what only a real database shows: row locks under
 simultaneous requests, the "one live code" rule, expiry times set by PostgreSQL, and
 cascading deletes. Their database has a different name, so they can run at the same time
 as the end-to-end tests.
+
+To try the Sprint 3 endpoints by hand, follow [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
 
 ## API (Sprint 1)
 
@@ -165,11 +170,13 @@ Delivery uses the in-process `EventBus` (`src/common/events/event-bus.ts`):
 
 - Each consumer is retried 4 times with exponential backoff (2, 4 and 8 seconds). After that the
   event is pushed to the Redis list `docura:v1:events:dead-letter` instead of being dropped.
-- Consumers are idempotent: a consumer handles an `eventId` at most once.
+- Consumers are idempotent: a consumer that handled an `eventId` skips it the next time.
+- Events that must not be lost are saved in `outbox_events` first (see [BOOK-4](#sprint-3-checkout-and-payment-book-4)).
 - Logs show the event name, `eventId` and `correlationId` only. Payloads hold emails and codes, so
   they are never logged.
 
-The guest events are described under [Guest events](#guest-events).
+The guest events are described under [Guest events](#guest-events), and the booking and payment
+events under [BOOK-4](#sprint-3-checkout-and-payment-book-4), [BOOK-5](#sprint-3-my-bookings-and-prescriptions-book-5) and [ENG-2](#sprint-4-ask-a-doctor-eng-2).
 
 ## Redis keys
 
@@ -269,6 +276,8 @@ npx ts-node src/database/seed.doctors.ts
 npx ts-node src/database/seed.filters.ts
 ```
 
+To fill My Bookings, sign up first, and then run `npx ts-node src/database/seed.bookings.ts`. It gives every verified account an upcoming, two completed, a cancelled and a no-show appointment. One of the completed ones has a prescription. `npx ts-node src/database/seed.questions.ts` adds three Ask a Doctor questions: answered, waiting, and waiting for more than 24 hours.
+
 ## Sprint 3 doctor profile and slot holds (BOOK-1 and BOOK-2)
 
 | Method and path | Behavior |
@@ -285,7 +294,7 @@ Guests can save `doctorId`, `clinicId` and `startsAt` with `PUT /api/auth/guest/
 
 The database locks the doctor row before checking availability or creating a hold. An active hold or overlapping appointment blocks the time across clinics. Holds last 10 minutes, with expiry applied at read time and a multi-instance-safe sweep for cleanup. A fee change before hold creation returns `SLOT_PRICE_CHANGED`. The stored price remains fixed once a hold is created.
 
-BOOK-4 can import `BookingModule` and use `SlotHoldsService`. Recheck the hold with `lockForCheckout(tx, userId, holdId)`, use its stored fee, and in the final booking transaction call `consumeForCheckout(tx, userId, holdId)` alongside the appointment insert. Use short database transactions around each database operation and the payment provider's idempotency and reconciliation flow for calls outside the transaction. Call `extendForThreeDS(userId, holdId)` only when the provider requires a challenge. It extends the hold by five minutes once. Appointment writers in BOOK-4 and BOOK-7 should acquire the same doctor row lock before changing slot occupancy.
+Checkout (BOOK-4) uses `SlotHoldsService`: `lockForCheckout` before the card is charged, `extendForThreeDS` when the bank asks for a challenge (five more minutes, once), and `takePaidSlot` in the transaction that saves the appointment. Every appointment writer, also in BOOK-7, should lock the same doctor row before changing slot occupancy.
 
 ## Sprint 3 saved payment cards (BOOK-3)
 
@@ -295,15 +304,15 @@ BOOK-4 can import `BookingModule` and use `SlotHoldsService`. Recheck the hold w
 | `POST /api/payment/cards` | Add New Card with Save Card ticked. Body: `paymentMethodId` (the Stripe id the app got, `pm_...`) and `holderName`. Returns the card. Sending the same card again returns the saved one. |
 | `PATCH /api/payment/cards/:cardId` | Change `holderName`, `expiry` (`MM/YY`) or both. Nothing else can be changed. |
 | `DELETE /api/payment/cards/:cardId` | Remove a card. Returns `204`. The row stays (with `deleted_at`) so past payments keep their card details. |
-| `GET /api/payment/holds/:holdId/summary` | Booking Price and Total for the Payment Method screen, from the fee locked on the hold (BOOK-2), in piasters and as `"200.00"`. |
+| `GET /api/payment/holds/:holdId/summary` | Booking Price and Total for the Payment Method screen, from the fee locked on the hold (BOOK-2). In piasters only: `20000` is EGP 200.00, so the app divides by 100 to show it. |
 
 All of them need a verified patient. Another user's card answers `404 CARD_NOT_FOUND`. Responses have `Cache-Control: no-store`. Successful answers use the `{ code, message, data }` shape, like sign-in: `CARDS_LISTED`, `CARD_SAVED` (`201`), `CARD_UPDATED` and `PRICE_SUMMARY`.
 
 **Card numbers never reach our server.** The app sends the card number, CCV and expiry date to Stripe with the Stripe SDK, and sends only the returned `pm_...` id here. We store the brand, last 4 digits, cardholder name, expiry month and year, and Stripe's id. A body with `cardNumber`, `ccv` or any other extra field is refused with `400`.
 
-When Save Card is not ticked, the app doesn't call `POST /api/payment/cards`; checkout (BOOK-4) can take the `pm_...` id for that one payment.
+When Save Card is not ticked, the app doesn't call `POST /api/payment/cards`; checkout (BOOK-4) takes the `pm_...` id for that one payment.
 
-Each user gets one Stripe customer the first time they save a card (`payment_customers`). BOOK-4 can import `PaymentModule` and call `PaymentMethodsService.cardForPayment(userId, cardId)`: it returns the Stripe card and customer ids, and refuses another user's card (`CARD_NOT_FOUND`) or an expired one (`CARD_EXPIRED`).
+Each user gets one Stripe customer the first time they save a card (`payment_customers`). Checkout (BOOK-4) calls `PaymentMethodsService.cardForPayment(userId, cardId)`: it returns the Stripe card and customer ids, and refuses another user's card (`CARD_NOT_FOUND`) or an expired one (`CARD_EXPIRED`).
 
 | Code | Status | When |
 | --- | --- | --- |
@@ -313,7 +322,7 @@ Each user gets one Stripe customer the first time they save a card (`payment_cus
 | `PAYMENTS_NOT_CONFIGURED` | 503 | `STRIPE_SECRET_KEY` is not set |
 | `PAYMENT_PROVIDER_UNAVAILABLE` | 503 | Stripe could not be reached, or the key is wrong |
 
-All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentModule` imports it and uses `CardProvider`, never the Stripe client. BOOK-4 can add its payment calls to `src/stripe` in the same way.
+All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentModule` imports it and uses `CardProvider`, never the Stripe client. Checkout uses `PaymentProvider` in the same way.
 
 ### Trying it with Stripe test mode
 
@@ -322,6 +331,199 @@ All the code that talks to Stripe is in `src/stripe` (`StripeModule`). `PaymentM
 3. Use one of Stripe's test card ids as `paymentMethodId`, for example `pm_card_visa` or `pm_card_mastercard`.
 
 The tests never call Stripe: they use `test/support/fake-card-provider.ts`.
+
+## Sprint 3 checkout and payment (BOOK-4)
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/payment/checkout` | The Confirm button. Header `Idempotency-Key`: a new id for each checkout, the same one when the app retries. Body: `holdId`, and either `cardId` (a saved card) or `paymentMethodId` (a card for this payment only, not saved). Charges the fee locked on the hold. |
+| `POST /api/payment/checkout/:paymentId/finish` | Call it after the bank's screen, or to ask again while the payment is processing. Safe to repeat. |
+| `POST /api/payment/stripe/webhook` | Called by Stripe, not by the app. Needs `STRIPE_WEBHOOK_SECRET`. |
+
+The first two need a verified patient. The app looks at `code` to choose the screen:
+
+| Code | Status | Screen |
+| --- | --- | --- |
+| `APPOINTMENT_BOOKED` | 200 | Done. `data` has the appointment, `summary` ("On Tuesday, July 30 at 3:00 PM with Dr. Ahmed Mohamed"), `reminder` and `receipt` (`totalPiastres`, in piasters) |
+| `PAYMENT_ACTION_REQUIRED` | 200 | The bank's screen (3-D Secure). Give `data.clientSecret` to the Stripe SDK, then call `finish` |
+| `PAYMENT_PROCESSING` | 200 | Wait, then call `finish` again after a few seconds |
+| `PAYMENT_DECLINED` | 402 | Failed. Nothing was charged and the slot is free again, so Try Again starts with a new hold |
+| `HOLD_EXPIRED` | 409 | Nothing was charged. Choose a slot again |
+| `PAYMENT_REFUNDED` | 409 | Rare: charged, but the slot could not be booked. The money goes back by itself |
+| `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_REUSED` | 400 / 409 | The key is missing, or was used for another hold |
+
+**How a payment works** (`checkout.service.ts`):
+
+1. A short transaction checks the hold and saves a row in `payments`.
+2. Stripe creates the payment (no money moves yet), we save its id, and then Stripe charges the card.
+3. A second short transaction saves the appointment, uses up the hold and saves the `appointment.booked` event.
+
+No transaction is open while we wait for Stripe.
+
+**Never charged twice.** `payments.hold_id` is unique, so a hold can be paid only once, whatever key the app sends. A second tap gets the answer of the first one.
+
+**Never charged without an appointment.** If the app stops after step 2, the row from step 1 is still `processing`. Three things can finish it: the app's retry, Stripe's webhook, or `PaymentReconciler`, which checks unfinished payments every minute. They ask Stripe what happened, then book the slot, free it, or refund the card when the slot is gone. The row is locked while booking, so only one of them does it.
+
+**After the booking.** `OutboxService` reads saved events every 2 seconds and gives them to the consumers. If email is down, the booking is not affected.
+
+| Event | Consumers |
+| --- | --- |
+| `appointment.booked` | `NotificationsConsumer` adds the in-app notification, `BookingEmailConsumer` sends the email, `RemindersService` schedules the reminder |
+| `appointment.reminder_due` | The in-app notification and the reminder email |
+| `payment.refunded` | The in-app notification |
+
+The reminder comes 24 hours before the appointment, or 2 hours before when it was booked later than that. `RemindersService` checks every minute, and skips an appointment that is not `confirmed` any more, so BOOK-6 has nothing to do for reminders. BOOK-7 should change `remind_at` and clear `handled_at`.
+
+Payments, outbox events and reminders are picked up with `FOR UPDATE SKIP LOCKED`, so several copies of the app can run together.
+
+### Trying checkout with Stripe test mode
+
+Use these test cards as `paymentMethodId`: `pm_card_visa` (paid), `pm_card_visa_chargeDeclined` (declined) and `pm_card_threeDSecure2Required` (3-D Secure). The steps are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+The webhook is optional on your computer. To try it, install the [Stripe CLI](https://docs.stripe.com/stripe-cli), run `stripe listen --forward-to localhost:5000/api/payment/stripe/webhook`, and put the `whsec_...` it prints in `config/.env.dev`.
+
+The tests never call Stripe: they use `test/support/fake-payment-provider.ts`.
+
+## Sprint 3 My Bookings and prescriptions (BOOK-5)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/appointments?tab=all&page=1&limit=10` | My Bookings. `tab` is `all`, `upcoming`, `completed` or `cancelled`. Ordered by the time of the visit, newest first. An empty tab answers `200` with `NO_BOOKINGS` and the text of the empty screen. |
+| `GET /api/appointments/:appointmentId` | One booking card. |
+| `POST /api/appointments/:appointmentId/prescription/download-link` | The Select type popup. Body: `format`, `pdf` or `image`. Returns a `url` that works for 5 minutes. |
+| `GET /api/appointments/:appointmentId/prescription/file?...` | That `url`. The answer is the file. After a `200` the app shows "Downloaded Successfully!". |
+| `POST /api/admin/appointments/:appointmentId/prescription` | Back office only. Adds the prescription, as `file` in `multipart/form-data`. |
+| `POST /api/admin/appointments/:appointmentId/no-show` | Back office only. The patient did not come. |
+
+The first four need a verified patient. Another patient's appointment or prescription answers `404`, the same as one that does not exist.
+
+**The status decides the buttons.** Every card has `status` and `actions`. `enabled: false` means that the button is shown in grey.
+
+| `status` | `actions` |
+| --- | --- |
+| `upcoming` | `CANCEL`, and `RESCHEDULE` (grey in the last 24 hours, and after one reschedule) |
+| `completed` | `DOWNLOAD_PRESCRIPTION` (grey when there is no prescription) |
+| `cancelled` | `RE_BOOK` (grey when the doctor or clinic stopped working). `refund` shows the money that is on its way |
+| `no_show` | None. It is only in the All tab, because it is not a completed visit |
+
+**Re-Book** has no endpoint of its own. The app opens the normal booking screen with `doctor.id` and `clinic.id` of the card, so the cancelled appointment never changes.
+
+**Completed by the clock.** `AppointmentLifecycleService` looks every minute for `confirmed` appointments whose time has come and makes them `completed`. My Bookings also looks at the clock (`appointment-status.ts`), so a visit is in the right tab from the first second. A no-show is final: it is never completed, cancelled or refunded.
+
+**Prescriptions are private.**
+
+- The files are in the `prescriptions` table, not in a public folder.
+- The link is signed with the patient's id, the appointment, the format and the end time. The app has to send the access token too, so a forwarded link is useless.
+- After 5 minutes the link answers `410 DOWNLOAD_LINK_EXPIRED`, and the app asks for a new one.
+
+**One upload, two formats.** The back office sends one PDF, PNG or JPEG of up to 5 MB and 5 pages. The upload makes the other format at once (`prescription-file.ts`), so a broken file is refused there and never reaches the patient. The image of a PDF has all its pages under each other.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `APPOINTMENT_NOT_FOUND` | 404 | No such appointment for this user |
+| `PRESCRIPTION_NOT_FOUND` | 404 | No prescription yet, another patient's prescription, or a link that was changed |
+| `DOWNLOAD_LINK_EXPIRED` | 410 | The link is older than 5 minutes |
+| `PRESCRIPTION_FILE_REQUIRED` / `PRESCRIPTION_FILE_NOT_ACCEPTED` / `PAYLOAD_TOO_LARGE` | 400 / 422 / 413 | The file is missing, not a good PDF or picture, or too big |
+| `APPOINTMENT_NOT_COMPLETED` / `PRESCRIPTION_ALREADY_ISSUED` | 409 | The visit is not completed, or has a prescription already |
+| `NO_SHOW_NOT_ALLOWED` | 409 | The visit is not over yet, was cancelled, or has a prescription |
+| `ADMIN_KEY_INVALID` / `ADMIN_NOT_CONFIGURED` | 401 / 503 | The `x-admin-key` header is wrong, or `ADMIN_API_KEY` is not set |
+
+There are no admin accounts. The back office sends the secret `ADMIN_API_KEY` in the `x-admin-key` header. Never put this key in the mobile app.
+
+| Event | Consumers |
+| --- | --- |
+| `appointment.completed` | `CatalogCache` refreshes Home and the doctor profiles |
+| `prescription.issued` | `NotificationsConsumer` adds the "Prescription ready" notification |
+
+The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+## Sprint 4 Ask a Doctor (ENG-2)
+
+| Method and path | Behavior |
+| --- | --- |
+| `POST /api/ask-doctor/questions` | Submit. Body: `specialtyId` (from `GET /api/catalog/categories`), `concern` (1 to 50 characters), `symptoms` (1 to 250), `gender` (`male` or `female`) and `age` (1 to 120). All are required. |
+| `GET /api/ask-doctor/questions?page=1&limit=10` | The patient's own questions, newest first. |
+| `GET /api/ask-doctor/questions/:questionId` | One question, with its `status` and its `answer`. |
+| `DELETE /api/ask-doctor/questions/:questionId` | Deletes the question, its answer and its notifications for good. |
+| `GET /api/admin/questions?specialtyId=&page=1&limit=10` | For the doctors. The questions that wait for an answer, oldest first. |
+| `POST /api/admin/questions/:questionId/answer` | For the doctors. Body: `answer`, up to 2000 characters. |
+
+The first four need a verified patient. A guest gets `401` with the actions `SIGN_IN` and `SIGN_UP`. Another patient's question answers `404`. The last two need the `x-admin-key` header, like in BOOK-5.
+
+| `status` | Meaning |
+| --- | --- |
+| `pending` | Waiting for a doctor. After 24 hours `bookDoctor` is the shortcut to the doctors of this specialty |
+| `answered` | `answer` has the text and the time |
+| `emergency` | `urgentCare` has the instructions. No doctor has to answer it |
+
+**The disclaimer** is in every question, so it always travels with the answer. Home also has it, in `askADoctor`, for the form.
+
+**Anonymous.** The doctors get the specialty, the concern, the symptoms, the gender and the age, and nothing about the account. If the patient wrote their own name, an email address or a phone number in the text, the doctor sees `[hidden]` (`hide-identity.ts`).
+
+**Emergencies.** `src/modules/assistant/emergency.ts` is one list for Ask a Doctor and Ask AI. It looks for the signs of the story, in English and in Egyptian Arabic: chest pain, breathing problems, stroke signs, heavy bleeding and thoughts of suicide. It also looks for emergencies in pregnancy, a baby with a fever, and poisoning. When it finds one, the answer is `EMERGENCY_GUIDANCE` and the question never waits in the queue. A simple list of words can't find every emergency, and sometimes it warns for nothing ("no chest pain"). A doctor should review the list and the text before real patients use it.
+
+**The 24-hour promise.** `QuestionDeadlinesService` looks every minute:
+
+| Without an answer for | What happens |
+| --- | --- |
+| 20 hours | `question.escalated`, a warning in the log, and `escalated: true` in the doctors' list |
+| 24 hours | `question.overdue`: the patient gets a notification. A doctor can still answer |
+
+It also deletes every question after 12 months (BR-44).
+
+**Private.** The question and the answer are encrypted in the database (AES-256-GCM, `health-cipher.ts`). Events and notifications have no medical text, because they are not encrypted.
+
+| Code | Status | When |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | A field is missing, too long or wrong. `errors` names every field |
+| `SPECIALTY_NOT_FOUND` | 400 | The specialty does not exist |
+| `QUESTION_NOT_FOUND` | 404 | No such question for this user, or it was deleted |
+| `QUESTION_ALREADY_ANSWERED` | 409 | A doctor already answered it, or it was an emergency |
+| `ASK_DOCTOR_NOT_CONFIGURED` | 503 | `HEALTH_DATA_SECRET` is not set |
+
+| Event | Consumers |
+| --- | --- |
+| `question.answered` | `NotificationsConsumer` adds "Your question was answered" |
+| `question.overdue` | `NotificationsConsumer` adds "Your question is still waiting" |
+| `question.escalated` | None yet. An email to the clinic's team can listen to it |
+| `question.emergency_detected` | None. It stays in `outbox_events` as the audit record (BR-42) |
+
+The steps to try it are in [docs/swagger-test-cases.md](docs/swagger-test-cases.md).
+
+## Sprint 4 Notifications inbox (ENG-1)
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /api/notifications` | The whole screen: the first page of `newest` and of `old`, and `unreadCount`. |
+| `GET /api/notifications?group=old&limit=20&cursor=...` | One group. Send `nextCursor` of the last answer as `cursor` to get the next page. `null` means the end. `limit` is 1 to 50. |
+| `GET /api/notifications/unread-count` | The Home bell: `unreadCount` and `hasUnread`. Home also has `hasUnreadNotifications`. |
+| `POST /api/notifications/read-all` | "Mark all as Read". Body: `group`, `newest` or `old`. The other group does not change, and a second tap changes nothing. |
+
+All of them need a verified patient. A guest gets `401` with the actions `SIGN_IN` and `SIGN_UP`. Every query starts from the patient's own id, so nobody sees or marks another patient's notifications.
+
+**Newest and Old.** Newest is the last 24 hours, by the clock of the database. The line is `NEWEST_WINDOW_HOURS` in `notification-inbox.ts`.
+
+**What a notification has.** `type` is the event's name. `title` and `body` are English. `params` has the names, times (ISO) and amounts, so the app can write the text in Arabic. `appointmentId` or `questionId` says what a tap opens.
+
+| Event | Consumer | Title |
+| --- | --- | --- |
+| `appointment.booked` | `NotificationsConsumer` | Booking Confirmed |
+| `appointment.reminder_due` | `NotificationsConsumer` | Appointment Reminder |
+| `payment.refunded` | `NotificationsConsumer` | Payment returned |
+| `prescription.issued` | `NotificationsConsumer` | Prescription ready |
+| `question.answered`, `question.overdue` | `NotificationsConsumer` | Your question was answered / is still waiting |
+| `doctor.favorited` | `EngagementNotificationsConsumer` | Added to favorites |
+| `appointment.cancelled` | `EngagementNotificationsConsumer` | Appointment cancelled |
+| `appointment.rescheduled` | `EngagementNotificationsConsumer` | Appointment rescheduled |
+
+Only one of the two consumers listens to each event. `notifications.event_id` is unique, so the same event twice makes one notification.
+
+**Silent reminders.** A reminder is dropped, in the app and by email, when the visit was cancelled or moved after the reminder was made (`reminder-check.ts`).
+
+| Code | Status | When |
+| --- | --- | --- |
+| `INVALID_CURSOR` | 400 | The cursor was changed or made up |
+| `VALIDATION_FAILED` | 400 | A wrong `group` or `limit`, or a `cursor` without a `group` |
 
 ## Sprint 4 • Ask AI (ENG-3, ENG-4)
 
@@ -361,7 +563,7 @@ Add these optional settings to the ignored `config/.env.dev` or supply them via 
 
 ### Safety checks
 
-- Emergency rules in `src/modules/assistant/safety.ts` run before any model request. The classifier can also escalate. Review new phrasing with a clinician before deployment. Rules cannot detect every emergency.
+- Emergency rules in `src/modules/assistant/emergency.ts` (shared with Ask a Doctor) run before any model request. The classifier can also escalate. Review new phrasing with a clinician before deployment. Rules cannot detect every emergency.
 - The provider receives the current and up to five preceding user messages with basic secret masking and catalog specialty names. These messages may contain health data. Review consent, provider retention and data protection before enabling external processing. No patient records or server-generated replies are sent.
 - Only validated routing fields are consumed. Server-authored bilingual guidance streams to the client. Doctor and appointment facts come from read-only queries. Prices are in piastres and slot timestamps are ISO instants. Availability may change before checkout.
 - New message text is encrypted using AES-256-GCM. Legacy plaintext remains readable. The server checks ownership on read and append. A supplied patient ID is rejected.

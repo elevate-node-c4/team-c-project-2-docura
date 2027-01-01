@@ -40,6 +40,25 @@ export function cairoMidnight(day: string): Date {
   return new Date(after);
 }
 
+const cairoDateText = new Intl.DateTimeFormat('en-US', {
+  timeZone: CAIRO,
+  weekday: 'long',
+  month: 'long',
+  day: 'numeric',
+});
+const cairoClockText = new Intl.DateTimeFormat('en-US', {
+  timeZone: CAIRO,
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+/** For example "Tuesday, July 30 at 3:00 PM", as on the Done screen. */
+export function cairoDateAndTime(time: Date): string {
+  // Intl puts a special narrow space before AM and PM. Make it a normal one.
+  const clock = cairoClockText.format(time).replace(/\s/g, ' ');
+  return `${cairoDateText.format(time)} at ${clock}`;
+}
+
 export function cairoPeriod(time: Date): 'morning' | 'afternoon' | 'night' {
   const hour = Number(cairoHourFormat.format(time));
   return hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'night';

@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_FILTER } from '@nestjs/core';
+import { AssistantModule } from './modules/assistant/assistant.module';
 import { AppController } from './app.controller';
 import { AllExceptionsFilter } from './common/errors/all-exceptions.filter';
 import { CorrelationIdMiddleware } from './common/events/correlation-id';
@@ -30,6 +31,7 @@ import { RedisModule } from './redis/redis.module';
     RedisModule,
     EventsModule,
     AuthModule,
+    AssistantModule,
     CatalogModule,
     FavoritesModule,
     BookingModule,

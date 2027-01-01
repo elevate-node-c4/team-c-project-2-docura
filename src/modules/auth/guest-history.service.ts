@@ -1,3 +1,10 @@
+import { ConfigService } from '@nestjs/config';
+import {
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+  hkdfSync,
+} from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import {
@@ -21,6 +28,7 @@ export class GuestHistoryService {
   constructor(
     @InjectDb() private readonly db: Database,
     private readonly guests: GuestSessionsService,
+    private readonly config: ConfigService,
   ) {}
 
   async rememberSearch(owner: HistoryOwner, input: string) {
@@ -86,6 +94,52 @@ export class GuestHistoryService {
     });
   }
 
+  // Bind each ciphertext to the conversation so AUTH-5 can change owners without re-encryption.
+  private messageKey(id: string) {
+    return Buffer.from(
+      hkdfSync(
+        'sha256',
+        this.config.get<string>('AI_HISTORY_SECRET') ||
+          this.config.getOrThrow<string>('CODE_HASH_SECRET'),
+        id,
+        'docura/assistant/v1',
+        32,
+      ),
+    );
+  }
+  private seal(id: string, message: ConversationMessage) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.messageKey(id), iv);
+    cipher.setAAD(Buffer.from(message.role));
+    const data = Buffer.concat([
+      cipher.update(message.content, 'utf8'),
+      cipher.final(),
+    ]);
+    return {
+      ...message,
+      content:
+        'enc:v1:' +
+        Buffer.concat([iv, cipher.getAuthTag(), data]).toString('base64'),
+    };
+  }
+  private unseal(id: string, message: ConversationMessage) {
+    if (!message.content.startsWith('enc:v1:')) return message;
+    const data = Buffer.from(message.content.slice(7), 'base64');
+    const cipher = createDecipheriv(
+      'aes-256-gcm',
+      this.messageKey(id),
+      data.subarray(0, 12),
+    );
+    cipher.setAAD(Buffer.from(message.role));
+    cipher.setAuthTag(data.subarray(12, 28));
+    return {
+      ...message,
+      content: Buffer.concat([
+        cipher.update(data.subarray(28)),
+        cipher.final(),
+      ]).toString('utf8'),
+    };
+  }
   async openConversation(owner: HistoryOwner) {
     return this.withOwner(owner, async (db) => {
       const [conversation] = await db
@@ -105,7 +159,7 @@ export class GuestHistoryService {
       const updated = await db
         .update(aiConversations)
         .set({
-          messages: sql`${aiConversations.messages} || ${JSON.stringify(messages)}::jsonb`,
+          messages: sql`${aiConversations.messages} || ${JSON.stringify(messages.map((m) => this.seal(conversationId, m)))}::jsonb`,
           updatedAt: sql`now()`,
         })
         .where(
@@ -150,7 +204,12 @@ export class GuestHistoryService {
         })
         .from(aiConversations)
         .where(and(eq(aiConversations.id, id), this.conversationOwner(owner)));
-      return conversation;
+      return (
+        conversation && {
+          ...conversation,
+          messages: conversation.messages.map((m) => this.unseal(id, m)),
+        }
+      );
     });
   }
 
